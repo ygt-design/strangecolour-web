@@ -4,7 +4,6 @@ import styled, { css } from "styled-components";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
-  getBlock,
   getChannelContentsByTitle,
   useArenaRefresh,
 } from "../../arena";
@@ -859,20 +858,6 @@ function OurPractice() {
         "Legal notes",
       ]);
       let notesLegal = getBlockContent(notesLegalBlock);
-      if (notesLegalBlock?.id) {
-        try {
-          const full = await getBlock(String(notesLegalBlock.id), { skipCache });
-          const fullContent = getBlockContent(full);
-          if (stripHtml(fullContent.html).length) {
-            notesLegal = fullContent;
-          }
-        } catch (e) {
-          if (import.meta.env.DEV) {
-            console.warn("[OurPractice] Notes and Legal: full block fetch failed", e);
-          }
-        }
-      }
-
       notesLegal = {
         ...notesLegal,
         html: normalizeLegalHtmlNewlines(notesLegal.html),

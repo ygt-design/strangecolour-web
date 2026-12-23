@@ -1,4 +1,6 @@
-const BASE_URL = "https://api.are.na/v3";
+// Are.na is read through our own proxy (api/arena.js), which holds the token.
+// Same origin on Vercel and in dev; the IONOS build sets the full URL.
+const PROXY_URL = import.meta.env.VITE_ARENA_PROXY_URL || "/api/arena";
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 const CACHE_PREFIX = "arena:";
 
@@ -45,30 +47,16 @@ function cacheSet(key, data) {
   }
 }
 
-function getAuthHeaders() {
-  const token = import.meta.env.VITE_ARENA_API_KEY;
-  if (!token) throw new Error("VITE_ARENA_API_KEY is not set");
-  return { Authorization: `Bearer ${token}` };
-}
-
 function getGroupSlug() {
   const slug = import.meta.env.VITE_GROUP_SLUG;
   if (!slug) throw new Error("VITE_GROUP_SLUG is not set");
   return slug;
 }
 
-async function fetchArena(
-  path,
-  { params, authenticated = true, skipCache = false } = {},
-) {
-  const url = new URL(`${BASE_URL}${path}`);
-  if (params) {
-    Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined && value !== null) {
-        url.searchParams.set(key, value);
-      }
-    });
-  }
+async function fetchArena(path, { page = 1, skipCache = false } = {}) {
+  const url = new URL(PROXY_URL, window.location.origin);
+  url.searchParams.set("path", path);
+  url.searchParams.set("page", page);
 
   const cacheKey = url.toString();
 
@@ -81,12 +69,7 @@ async function fetchArena(
   if (inflight.has(cacheKey)) return inflight.get(cacheKey);
 
   const promise = (async () => {
-    const headers = { "Content-Type": "application/json" };
-    if (authenticated) Object.assign(headers, getAuthHeaders());
-
-    const res = await fetch(url.toString(), { headers });
-
-    if (res.status === 304) return null;
+    const res = await fetch(cacheKey);
 
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -108,4 +91,4 @@ async function fetchArena(
   return promise;
 }
 
-export { BASE_URL, getAuthHeaders, getGroupSlug, fetchArena };
+export { getGroupSlug, fetchArena };

@@ -1,31 +1,29 @@
 import { fetchArena, getGroupSlug } from "./client.js";
 
-// ─── Group ───────────────────────────────────────────────
+// The proxy (api/arena.js) serves only these two lists, 100 items a page.
+// The group list holds just the "Page / …" channels.
 
-export async function getGroup(slug = getGroupSlug(), { skipCache } = {}) {
-  return fetchArena(`/groups/${encodeURIComponent(slug)}`, { skipCache });
-}
+// ─── Group ───────────────────────────────────────────────
 
 export async function getGroupContents(
   slug = getGroupSlug(),
-  { page = 1, per = 24, type, sort, skipCache } = {},
+  { page = 1, skipCache } = {},
 ) {
   return fetchArena(`/groups/${encodeURIComponent(slug)}/contents`, {
-    params: { page, per, type, sort },
+    page,
     skipCache,
   });
 }
 
 export async function fetchAllGroupContents(
   slug = getGroupSlug(),
-  { type, sort, skipCache } = {},
+  { skipCache } = {},
 ) {
   let page = 1;
-  const per = 100;
   let all = [];
 
   while (true) {
-    const res = await getGroupContents(slug, { page, per, type, sort, skipCache });
+    const res = await getGroupContents(slug, { page, skipCache });
     all = all.concat(res.data);
     if (!res.meta.has_more_pages) break;
     page++;
@@ -35,44 +33,33 @@ export async function fetchAllGroupContents(
 }
 
 export async function getGroupChannels(slug = getGroupSlug(), { skipCache } = {}) {
-  return fetchAllGroupContents(slug, { type: "Channel", skipCache });
+  return fetchAllGroupContents(slug, { skipCache });
 }
 
 // ─── Channel (scoped to group) ───────────────────────────
 
-export async function getChannel(idOrSlug, { skipCache } = {}) {
-  return fetchArena(`/channels/${encodeURIComponent(idOrSlug)}`, { skipCache });
-}
-
 export async function getChannelContents(
   idOrSlug,
-  { page = 1, per = 24, sort, skipCache } = {},
+  { page = 1, skipCache } = {},
 ) {
   return fetchArena(`/channels/${encodeURIComponent(idOrSlug)}/contents`, {
-    params: { page, per, sort },
+    page,
     skipCache,
   });
 }
 
-export async function fetchAllChannelContents(idOrSlug, { sort, skipCache } = {}) {
+export async function fetchAllChannelContents(idOrSlug, { skipCache } = {}) {
   let page = 1;
-  const per = 100;
   let all = [];
 
   while (true) {
-    const res = await getChannelContents(idOrSlug, { page, per, sort, skipCache });
+    const res = await getChannelContents(idOrSlug, { page, skipCache });
     all = all.concat(res.data);
     if (!res.meta.has_more_pages) break;
     page++;
   }
 
   return all;
-}
-
-// ─── Block ───────────────────────────────────────────────
-
-export async function getBlock(id, { skipCache } = {}) {
-  return fetchArena(`/blocks/${encodeURIComponent(id)}`, { skipCache });
 }
 
 // ─── Finders (group-scoped) ──────────────────────────────
@@ -151,7 +138,7 @@ const PAGE_CHANNELS = [
 ];
 
 export function prefetchAll() {
-  const channelsReady = fetchAllGroupContents(getGroupSlug(), { type: "Channel" });
+  const channelsReady = fetchAllGroupContents(getGroupSlug());
 
   channelsReady
     .then((channels) => {
