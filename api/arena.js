@@ -18,9 +18,15 @@ const PER_PAGE = 100;
 const MAX_PAGE = 50;
 const UPSTREAM_TIMEOUT_MS = 10_000;
 
-/** How long CMS edits can take to show up on the site. */
-const CDN_TTL_S = 60;
+/**
+ * Responses are fresh for a minute. After that the CDN still answers instantly
+ * with the old copy and refreshes it in the background, so after a CMS edit the
+ * first visit can show the previous version and the next one shows the edit.
+ */
+const CDN_CACHE = `max-age=60, stale-while-revalidate=${7 * 24 * 60 * 60}`;
 const GROUP_TTL_MS = 60_000;
+/** A channel seen in the group stays readable this long without rechecking. */
+const MEMBER_TTL_MS = 10 * 60_000;
 /** Floor between group refetches caused by unknown channels. */
 const GROUP_MISS_REFETCH_MS = 5_000;
 
@@ -59,17 +65,18 @@ let group = { channels: [], fetchedAt: 0 };
 let groupRequest = null;
 
 async function fetchGroupChannels(groupSlug) {
-  const channels = [];
-  for (let page = 1; page <= MAX_PAGE; page++) {
-    const res = await arenaGet(`/groups/${encodeURIComponent(groupSlug)}/contents`, {
+  const getPage = (page) =>
+    arenaGet(`/groups/${encodeURIComponent(groupSlug)}/contents`, {
       type: "Channel",
       page,
       per: PER_PAGE,
     });
-    channels.push(...res.data);
-    if (!res.meta.has_more_pages) break;
-  }
-  return channels;
+  const first = await getPage(1);
+  const pageCount = Math.min(first.meta.total_pages ?? 1, MAX_PAGE);
+  const rest = await Promise.all(
+    Array.from({ length: pageCount - 1 }, (_, i) => getPage(i + 2)),
+  );
+  return [first, ...rest].flatMap((res) => res.data);
 }
 
 async function getGroupChannels(groupSlug, maxAgeMs = GROUP_TTL_MS) {
@@ -87,7 +94,7 @@ async function getGroupChannels(groupSlug, maxAgeMs = GROUP_TTL_MS) {
 
 async function findGroupChannel(groupSlug, idOrSlug) {
   const match = (ch) => ch.slug === idOrSlug || String(ch.id) === idOrSlug;
-  const known = (await getGroupChannels(groupSlug)).find(match);
+  const known = (await getGroupChannels(groupSlug, MEMBER_TTL_MS)).find(match);
   if (known) return known;
   // Might have just been created in the CMS.
   return (await getGroupChannels(groupSlug, GROUP_MISS_REFETCH_MS)).find(match);
@@ -125,9 +132,15 @@ async function resolve(searchParams) {
     return { data, meta: { has_more_pages: false } };
   }
 
-  const channel = await findGroupChannel(groupSlug, id);
-  if (!channel) throw new ProxyError(404, "Not found");
-  return arenaGet(`/channels/${channel.id}/contents`, { page: pageParam, per: PER_PAGE });
+  const getContents = () =>
+    arenaGet(`/channels/${encodeURIComponent(id)}/contents`, { page: pageParam, per: PER_PAGE });
+
+  // On a cold start the group list isn't loaded yet: fetch both at once, but
+  // only hand over the contents once the channel is confirmed as ours.
+  const early = group.fetchedAt === 0 ? getContents() : null;
+  early?.catch(() => {});
+  if (!(await findGroupChannel(groupSlug, id))) throw new ProxyError(404, "Not found");
+  return early ?? getContents();
 }
 
 export async function GET(request) {
@@ -139,7 +152,7 @@ export async function GET(request) {
       headers: {
         ...headers,
         "Cache-Control": "public, max-age=0, must-revalidate",
-        "Vercel-CDN-Cache-Control": `max-age=${CDN_TTL_S}`,
+        "Vercel-CDN-Cache-Control": CDN_CACHE,
       },
     });
   } catch (err) {
