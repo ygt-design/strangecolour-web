@@ -15,6 +15,7 @@ import {
 } from "../../arena";
 import { Grid, GridCell, GRID } from "../../grid";
 import { typeSmallList, typeSmallListGridRowMargin } from "../../styles";
+import { getPicture, gridSizes, preloadPicture } from "../../pictures";
 import LoadingOverlay from "../../components/LoadingOverlay";
 
 // ─── Helpers ─────────────────────────────────────────────
@@ -38,12 +39,6 @@ function getPlainText(block) {
   if (block.content?.html)
     return block.content.html.replace(/<[^>]*>/g, "").trim();
   return "";
-}
-
-function getImageUrl(block) {
-  if (!block) return null;
-  const img = block.image;
-  return img?.src ?? img?.display?.url ?? img?.original?.url ?? img?.large?.src ?? null;
 }
 
 /** Remove trailing unit tokens so we can parse the numeric part. */
@@ -120,6 +115,9 @@ function sortProjects(projects, sortBy, sortDir) {
       return sorted;
   }
 }
+
+/** The preview column: 4 of 12 columns, 3 of 8 on tablets. */
+const PREVIEW_SIZES = gridSizes(4, 3);
 
 // ─── Styled components ───────────────────────────────────
 
@@ -358,6 +356,7 @@ function PreviewCaptions({ project }) {
 
 function ProjectList() {
   const [projects, setProjects] = useState(null);
+  const [isRevealed, setIsRevealed] = useState(false);
   const [sortBy, setSortBy] = useState("project");
   const [sortDir, setSortDir] = useState("asc");
   const [hoveredProject, setHoveredProject] = useState(null);
@@ -473,14 +472,17 @@ function ProjectList() {
           const imageBlock = findByTitle(channelContents, "Thumbnail")
             ?? findByTitle(channelContents, "Image")
             ?? channelContents.find((b) => b.image);
-          const imageUrl = getImageUrl(imageBlock);
+          const picture = getPicture(imageBlock);
 
-          return { id: channel.id, name, client, scope, architect, year, size, imageUrl };
+          return { id: channel.id, name, client, scope, architect, year, size, picture };
         }),
       );
 
       if (!cancelled) {
-        loaded.forEach((p) => { if (p.imageUrl) new Image().src = p.imageUrl; });
+        // Previews appear on hover, so have them ready. Phones don't show them.
+        if (!window.matchMedia(GRID.MEDIA_MOBILE).matches) {
+          loaded.forEach(({ picture }) => preloadPicture(picture, PREVIEW_SIZES));
+        }
         setProjects(loaded);
       }
     }
@@ -490,7 +492,7 @@ function ProjectList() {
   }, [refreshKey]);
 
   useEffect(() => {
-    if (!sorted || hasAnimated.current) return;
+    if (!sorted || !isRevealed || hasAnimated.current) return;
     hasAnimated.current = true;
 
     const rows = rowsRef.current.filter(Boolean);
@@ -507,13 +509,13 @@ function ProjectList() {
         },
       );
     }
-  }, [sorted]);
+  }, [sorted, isRevealed]);
 
   const previewVisible = !!hoveredProject;
 
   return (
     <>
-    <LoadingOverlay isLoaded={!!sorted} />
+    <LoadingOverlay isLoaded={!!sorted} onReveal={() => setIsRevealed(true)} />
     {sorted && <Page>
       <LayoutGrid as="div">
         {/* Left: sticky preview panel (cols 1–3) */}
@@ -529,11 +531,12 @@ function ProjectList() {
                 )}
                 <PreviewImage
                   ref={previewImageRef}
-                  $visible={!!previewProject?.imageUrl}
+                  $visible={!!previewProject?.picture}
                 >
-                  {previewProject?.imageUrl && (
+                  {previewProject?.picture && (
                     <img
-                      src={previewProject.imageUrl}
+                      {...previewProject.picture}
+                      sizes={PREVIEW_SIZES}
                       alt={previewProject.name}
                       onLoad={updatePreviewPosition}
                     />

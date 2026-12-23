@@ -8,33 +8,25 @@ import {
 import { Grid, GridCell, GRID } from "../../grid";
 import { typeBody, typeSmallMixed } from "../../styles";
 import LoadingOverlay from "../../components/LoadingOverlay";
+import { getPicture, preloadPicture } from "../../pictures";
 import scarrowUrl from "../../assets/SCARROW.svg";
 
 // ─── Helpers ─────────────────────────────────────────────
-
-function getImageUrl(block) {
-  if (!block) return null;
-  const img = block.image;
-  if (img) {
-    return img.src ?? img.display?.url ?? img.original?.url ?? img.thumb?.url ?? null;
-  }
-  return null;
-}
 
 function findByTitle(items, title) {
   const t = title.toLowerCase();
   return items.find((item) => item.title?.toLowerCase() === t) ?? null;
 }
 
-function collectProjectImageUrls(channelContents) {
-  const urls = [];
+function collectProjectPictures(channelContents) {
+  const pictures = [];
   const seen = new Set();
 
   const push = (block) => {
-    const url = getImageUrl(block);
-    if (!url || seen.has(url)) return;
-    seen.add(url);
-    urls.push(url);
+    const picture = getPicture(block);
+    if (!picture || seen.has(picture.src)) return;
+    seen.add(picture.src);
+    pictures.push(picture);
   };
 
   push(findByTitle(channelContents, "Thumbnail"));
@@ -49,13 +41,13 @@ function collectProjectImageUrls(channelContents) {
     });
   numbered.forEach(push);
 
-  if (urls.length === 0) {
+  if (pictures.length === 0) {
     const legacy = findByTitle(channelContents, "Image")
-      ?? channelContents.find((b) => getImageUrl(b));
+      ?? channelContents.find((b) => b.image);
     push(legacy);
   }
 
-  return urls;
+  return pictures;
 }
 
 function getPlainText(block) {
@@ -75,6 +67,15 @@ function parseProjectName(channelTitle) {
 }
 
 
+
+/** How many slides ahead and behind to have ready. */
+const PRELOAD_SLIDES = 2;
+
+/** Slides fill 10 of 12 columns, unless the screen height limits them first. */
+function slideSizes({ width, height }) {
+  if (!width || !height) return "100vw";
+  return `min(100vw, calc((100vh - 10rem) * ${(width / height).toFixed(3)}))`;
+}
 
 const FADE_MS = 220;
 
@@ -256,30 +257,26 @@ function Past() {
             });
           }
 
-          const imageUrls = collectProjectImageUrls(channelContents);
+          const pictures = collectProjectPictures(channelContents);
           const name = parseProjectName(channel.title);
           const client = getPlainText(findByTitle(channelContents, "Client"));
 
-          return { channel, imageUrls, name, client };
+          return { channel, pictures, name, client };
         })
       );
 
       if (!cancelled) {
         const flatSlides = [];
         loaded.forEach((proj, projectIndex) => {
-          proj.imageUrls.forEach((url, imageIndex) => {
+          proj.pictures.forEach((picture, imageIndex) => {
             flatSlides.push({
-              url,
+              picture,
               projectIndex,
               imageIndex,
               name: proj.name,
               client: proj.client,
             });
           });
-        });
-
-        flatSlides.forEach((s) => {
-          if (s.url) new Image().src = s.url;
         });
 
         setProjects(loaded);
@@ -291,6 +288,16 @@ function Past() {
     load().catch((err) => console.error("Past: fetch failed", err));
     return () => { cancelled = true; };
   }, [refreshKey]);
+
+  useEffect(() => {
+    const count = slides.length;
+    for (let step = 1; step <= Math.min(PRELOAD_SLIDES, count - 1); step++) {
+      [index + step, index - step].forEach((i) => {
+        const { picture } = slides[(i + count) % count];
+        preloadPicture(picture, slideSizes(picture));
+      });
+    }
+  }, [slides, index]);
 
   const showSlide = useCallback(() => {
     setIsImageVisible(true);
@@ -326,7 +333,7 @@ function Past() {
       pendingIndexRef.current = nextIndex;
       setIndex(nextIndex);
 
-      if (!nextSlide?.url) {
+      if (!nextSlide?.picture) {
         showSlide();
       }
     }, FADE_MS);
@@ -336,7 +343,7 @@ function Past() {
   const next = useCallback(() => changeSlide("next"), [changeSlide]);
 
   const current = slides[index];
-  const imageUrl = current?.url ?? null;
+  const picture = current?.picture ?? null;
   const name = current?.name ?? "";
   const client = current?.client ?? "";
   const hasMultiple = slides.length > 1;
@@ -396,10 +403,11 @@ function Past() {
             $spanMobile={4}
           >
             <FadeWrap $isVisible={isImageVisible}>
-              {imageUrl && (
+              {picture && (
                 <ImageWrap>
                   <img
-                    src={imageUrl}
+                    {...picture}
+                    sizes={slideSizes(picture)}
                     alt={name}
                     onLoad={handleImageLoad}
                     onError={handleImageLoad}

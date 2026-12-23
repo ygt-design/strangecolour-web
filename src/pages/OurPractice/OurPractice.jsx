@@ -16,6 +16,7 @@ import {
   typeSmallListStackedLeaf,
 } from "../../styles";
 import LoadingOverlay from "../../components/LoadingOverlay";
+import { getLargeUrl, getPicture, gridSizes } from "../../pictures";
 import scarrowUrl from "../../assets/SCARROW.svg";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -195,15 +196,6 @@ function normalizeLegalHtmlNewlines(html) {
   } catch {
     return html;
   }
-}
-
-function getImageUrl(block) {
-  if (!block) return null;
-  const img = block.image;
-  if (img) {
-    return img.src ?? img.display?.url ?? img.original?.url ?? img.large?.src ?? null;
-  }
-  return null;
 }
 
 /** Core service titles — start of line (sentence case in CMS). */
@@ -807,6 +799,7 @@ const LegalModalRichBody = styled.div`
 
 function OurPractice() {
   const [data, setData] = useState(null);
+  const [isRevealed, setIsRevealed] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const legalTriggerRef = useRef(null);
   const legalModalRef = useRef(null);
@@ -863,8 +856,8 @@ function OurPractice() {
         html: normalizeLegalHtmlNewlines(notesLegal.html),
       };
 
-      const imageUrl = getImageUrl(imageBlock);
-      const bgImageUrl = getImageUrl(bgImageBlock);
+      const picture = getPicture(imageBlock);
+      const bgImageUrl = getLargeUrl(bgImageBlock);
       const imageAspect = imageBlock?.image
         ? imageBlock.image.width / imageBlock.image.height
         : null;
@@ -873,7 +866,7 @@ function OurPractice() {
         setData({
           lead,
           body,
-          imageUrl,
+          picture,
           bgImageUrl,
           imageAspect,
           scope,
@@ -891,7 +884,7 @@ function OurPractice() {
 
   // Word-by-word text entrance for Lead + Body; hero image fades in shortly after
   useEffect(() => {
-    if (!data || hasAnimatedText.current) return;
+    if (!data || !isRevealed || hasAnimatedText.current) return;
     hasAnimatedText.current = true;
 
     const texts = textRefs.current.filter(Boolean);
@@ -928,11 +921,11 @@ function OurPractice() {
     } else {
       fadeInHeroImage();
     }
-  }, [data]);
+  }, [data, isRevealed]);
 
   // Project-list-style staggered entrance for section rows
   useEffect(() => {
-    if (!data) return;
+    if (!data || !isRevealed) return;
 
     const pairs = sectionPairs.current.filter(Boolean);
     if (!pairs.length) return;
@@ -957,7 +950,7 @@ function OurPractice() {
     });
 
     return () => triggers.forEach((t) => t.kill());
-  }, [data]);
+  }, [data, isRevealed]);
 
   useEffect(() => {
     if (!legalModalOpen) return;
@@ -1014,7 +1007,7 @@ function OurPractice() {
 
   return (
     <>
-    <LoadingOverlay isLoaded={!!data} />
+    <LoadingOverlay isLoaded={!!data} onReveal={() => setIsRevealed(true)} />
     {data && <Page>
       <Grid as="div">
         {/* Lead */}
@@ -1049,7 +1042,7 @@ function OurPractice() {
       </Grid>
 
       {/* Image with bg-Image hover reveal — own row, cols 5–12 */}
-      {data.imageUrl && data.bgImageUrl && (
+      {data.picture && data.bgImageUrl && (
         <Grid as="div">
           <GridCell
             ref={imageRef}
@@ -1067,7 +1060,8 @@ function OurPractice() {
                 $aspect={data.imageAspect ? `${data.imageAspect}` : undefined}
               />
               <ForegroundImage
-                src={data.imageUrl}
+                {...data.picture}
+                sizes={gridSizes(8, 5)}
                 alt="Our practice"
               />
             </ImageContainer>

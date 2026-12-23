@@ -91,16 +91,22 @@ const Subtitle = styled.div`
   }
 `;
 
+function isNeighbour(i, index, count) {
+  const distance = Math.abs(i - index);
+  return Math.min(distance, count - distance) <= 1;
+}
+
+/** `images` are pictures from getPicture(), main one first. */
 function ThumbnailItem({
   title,
-  thumbnailUrl,
   images,
+  sizes,
   subtitleHtml,
   align,
   captionGap,
   titleWeight,
 }) {
-  const hasCarousel = images && images.length > 1;
+  const hasCarousel = images.length > 1;
   const [index, setIndex] = useState(0);
   const [cursor, setCursor] = useState("default");
   const wrapRef = useRef(null);
@@ -134,8 +140,8 @@ function ThumbnailItem({
     [hasCarousel, images]
   );
 
-  const displayUrl = hasCarousel ? images[index] : thumbnailUrl;
-  const hasContent = displayUrl || title || subtitleHtml;
+  const picture = images[index];
+  const hasContent = picture || title || subtitleHtml;
   if (!hasContent) return null;
 
   const cursorStyle =
@@ -155,19 +161,24 @@ function ThumbnailItem({
           onClick={handleClick}
           style={{ cursor: cursorStyle }}
         >
-          <Sizer src={images[index]} alt="" draggable={false} />
-          {images.map((url, i) => (
-            <FadeThumb
-              key={url}
-              src={url}
-              alt=""
-              $active={i === index}
-              draggable={false}
-            />
-          ))}
+          <Sizer {...picture} sizes={sizes} alt="" loading="lazy" draggable={false} />
+          {images.map((image, i) =>
+            // Only the ones a click away, so a long set doesn't load at once.
+            isNeighbour(i, index, images.length) ? (
+              <FadeThumb
+                key={image.src}
+                {...image}
+                sizes={sizes}
+                alt=""
+                loading="lazy"
+                $active={i === index}
+                draggable={false}
+              />
+            ) : null,
+          )}
         </ImageWrap>
       ) : (
-        displayUrl && <Thumb src={displayUrl} alt="" />
+        picture && <Thumb {...picture} sizes={sizes} alt="" loading="lazy" />
       )}
       {title && (
         <Title

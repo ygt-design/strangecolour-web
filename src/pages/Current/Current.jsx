@@ -10,6 +10,7 @@ import { Grid, GridCell, GRID } from "../../grid";
 import ThumbnailItem from "../../components/ThumbnailItem";
 import LoadingOverlay from "../../components/LoadingOverlay";
 import { typeHeadingLg } from "../../styles";
+import { getPicture, gridSizes } from "../../pictures";
 import scarrowUrl from "../../assets/SCARROW.svg";
 import {
   parseLayoutConfig,
@@ -146,13 +147,12 @@ const BottomTopArrow = styled.img`
   transform: rotate(-90deg);
 `;
 
-function getImageUrl(block) {
-  if (!block) return null;
-  const img = block.image;
-  if (img) {
-    return img.src ?? img.display?.url ?? img.original?.url ?? img.thumb?.url ?? null;
-  }
-  return null;
+/**
+ * Are.na needs a title, so the CMS names untitled entries with the time they were
+ * added ("// 2026-12-23T21:54:12.715Z"). Those get no caption.
+ */
+function getCaption(title) {
+  return /^\/\/\s*\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(title ?? "") ? null : title;
 }
 
 function findByTitle(items, title) {
@@ -311,12 +311,14 @@ function clearIntroCategoryPointerActive(introRoot) {
 
 function Current() {
   const [data, setData] = useState(null);
+  const [isRevealed, setIsRevealed] = useState(false);
   const [isAtBottom, setIsAtBottom] = useState(false);
   const [bottomCursor, setBottomCursor] = useState(null);
   const textRefs = useRef([]);
   const thumbCellRefs = useRef([]);
   const introTextRef = useRef(null);
   const hasAnimated = useRef(false);
+  const revealedCells = useRef(new WeakSet());
   const refreshKey = useArenaRefresh();
 
   useEffect(() => {
@@ -367,18 +369,16 @@ function Current() {
           const thumbnail = findByTitle(channelContents, "Thumbnail");
           const subtitle = findByTitle(channelContents, "Subtitle");
 
-          // Collect all image URLs: Thumbnail first, then other image blocks
-          const thumbnailUrl = getImageUrl(thumbnail);
-          const otherImageUrls = channelContents
+          // Thumbnail first, then any other pictures
+          const others = channelContents
             .filter(
               (block) =>
                 block !== thumbnail &&
                 block.type !== "Channel" &&
                 block.title?.toLowerCase() !== "subtitle" &&
-                getImageUrl(block)
-            )
-            .map(getImageUrl);
-          const images = [thumbnailUrl, ...otherImageUrls].filter(Boolean);
+                block.image
+            );
+          const images = [thumbnail, ...others].map(getPicture).filter(Boolean);
 
           if (import.meta.env.DEV) {
             console.log("[Current] //channel:", channel.title, {
@@ -387,7 +387,6 @@ function Current() {
               thumbnail: thumbnail
                 ? { type: thumbnail.type, hasImage: !!thumbnail.image, keys: Object.keys(thumbnail) }
                 : null,
-              imageUrl: thumbnailUrl,
               totalImages: images.length,
             });
           }
@@ -406,10 +405,6 @@ function Current() {
       );
 
       if (!cancelled) {
-        // Preload all thumbnail images so they're cached before scroll
-        thumbnails.forEach(({ images }) => {
-          images.forEach((url) => { new Image().src = url; });
-        });
         setData({ dateBlock, introBlock, restTextBlocks, thumbnails, rowPattern, shiftPattern, layoutRows });
       }
     }
@@ -424,7 +419,7 @@ function Current() {
   }, [data?.introBlock]);
 
   useEffect(() => {
-    if (!data || hasAnimated.current) return;
+    if (!data || !isRevealed || hasAnimated.current) return;
     hasAnimated.current = true;
 
     const texts = textRefs.current.filter(Boolean);
@@ -441,15 +436,16 @@ function Current() {
         { opacity: 1, y: 0, duration: 0.25, stagger: 0.012, ease: EASE },
       );
     }
-  }, [data]);
+  }, [data, isRevealed]);
 
   // Fade-in on scroll for thumbnail cells (GSAP only — no ScrollTrigger / IO overlay).
   useEffect(() => {
-    if (!data) return;
-    const cells = thumbCellRefs.current.filter(Boolean);
+    if (!data || !isRevealed) return;
+    // Content refreshes when the tab regains focus; leave cells already shown alone.
+    const revealed = revealedCells.current;
+    const cells = thumbCellRefs.current.filter((cell) => cell && !revealed.has(cell));
     if (!cells.length) return;
 
-    const revealed = new WeakSet();
     const vReveal = () => window.innerHeight * 0.9;
 
     gsap.set(cells, { opacity: 0, pointerEvents: "none" });
@@ -461,12 +457,20 @@ function Current() {
         const { top, bottom } = cell.getBoundingClientRect();
         if (top <= vhLine && bottom > 0) {
           revealed.add(cell);
-          gsap.to(cell, {
-            opacity: 1,
-            pointerEvents: "auto",
-            duration: 0.8,
-            ease: "power2.out",
-          });
+          const reveal = () =>
+            gsap.to(cell, {
+              opacity: 1,
+              pointerEvents: "auto",
+              duration: 0.8,
+              ease: "power2.out",
+            });
+          // Fade in the picture, not the gap where it is about to appear.
+          const img = cell.querySelector("img");
+          if (!img || img.complete) reveal();
+          else {
+            img.addEventListener("load", reveal, { once: true });
+            img.addEventListener("error", reveal, { once: true });
+          }
         }
       });
     }
@@ -478,7 +482,7 @@ function Current() {
       window.removeEventListener("scroll", tick);
       window.removeEventListener("resize", tick);
     };
-  }, [data]);
+  }, [data, isRevealed]);
 
   useEffect(() => {
     function updateBottomState() {
@@ -616,7 +620,7 @@ function Current() {
           rowAlign = undefined;
         }
 
-        return row.map(({ channel, thumbnail, subtitle, images }, j) => {
+        return row.map(({ channel, subtitle, images }, j) => {
           const refIdx = thumbIdx++;
           return (
             <GridCell
@@ -629,9 +633,9 @@ function Current() {
               $spanMobile={4}
             >
               <ThumbnailItem
-                title={channel.title}
-                thumbnailUrl={getImageUrl(thumbnail)}
+                title={getCaption(channel.title)}
                 images={images}
+                sizes={gridSizes(desktopLayouts[j].span, tabletLayouts[j].span)}
                 subtitleHtml={subtitle?.content?.html ?? null}
                 align={rowAlign}
                 captionGap="0.5rem"
@@ -645,7 +649,7 @@ function Current() {
 
   return (
     <>
-      <LoadingOverlay isLoaded={!!data} />
+      <LoadingOverlay isLoaded={!!data} onReveal={() => setIsRevealed(true)} />
       {data && (
         <main
           onMouseMove={handleBottomMouseMove}
