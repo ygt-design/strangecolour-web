@@ -231,6 +231,9 @@ function distributeColumnsFromConfig(template, totalCols) {
   return rowToBlocks(scaled, totalCols);
 }
 
+/** Longest a picture stays hidden while its file arrives. */
+const PICTURE_WAIT_MS = 1200;
+
 const EASE = "cubic-bezier(0.1,0.7,0.5,1)";
 
 /**
@@ -464,12 +467,17 @@ function Current() {
               duration: 0.8,
               ease: "power2.out",
             });
-          // Fade in the picture, not the gap where it is about to appear.
+          // Fade in the picture, not the gap where it is about to appear. Don't
+          // wait long, though: a big GIF can start playing while it downloads.
           const img = cell.querySelector("img");
           if (!img || img.complete) reveal();
           else {
-            img.addEventListener("load", reveal, { once: true });
-            img.addEventListener("error", reveal, { once: true });
+            const ready = new Promise((resolve) => {
+              img.addEventListener("load", resolve, { once: true });
+              img.addEventListener("error", resolve, { once: true });
+              setTimeout(resolve, PICTURE_WAIT_MS);
+            });
+            ready.then(reveal);
           }
         }
       });
