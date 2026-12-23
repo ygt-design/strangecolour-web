@@ -1,7 +1,6 @@
 import {
   useState,
   useEffect,
-  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -15,7 +14,8 @@ import {
 } from "../../arena";
 import { Grid, GridCell, GRID } from "../../grid";
 import { typeSmallList, typeSmallListGridRowMargin } from "../../styles";
-import { getPicture, gridSizes, preloadPicture } from "../../pictures";
+import { getPicture, preloadPicture } from "../../pictures";
+import CursorPreview, { PREVIEW_SIZES } from "./CursorPreview";
 import LoadingOverlay from "../../components/LoadingOverlay";
 
 // ─── Helpers ─────────────────────────────────────────────
@@ -98,7 +98,12 @@ function sortProjects(projects, sortBy, sortDir) {
     case "project":
       return sorted.sort((a, b) => compareWithDir(a.name.localeCompare(b.name)));
     case "client":
-      return sorted.sort((a, b) => compareWithDir((a.client || "").localeCompare(b.client || "")));
+    case "sector":
+      return sorted.sort((a, b) => {
+        // Projects without one go last, whichever way the list runs.
+        if (!a[sortBy] !== !b[sortBy]) return a[sortBy] ? -1 : 1;
+        return compareWithDir(a[sortBy].localeCompare(b[sortBy])) || a.name.localeCompare(b.name);
+      });
     case "size":
       return sorted.sort((a, b) => {
         const av = sizeToSqFt(a.size);
@@ -116,116 +121,38 @@ function sortProjects(projects, sortBy, sortDir) {
   }
 }
 
-/** The preview column: 4 of 12 columns, 3 of 8 on tablets. */
-const PREVIEW_SIZES = gridSizes(4, 3);
-
 // ─── Styled components ───────────────────────────────────
 
 const Page = styled.main``;
 
-const LayoutGrid = styled(Grid)`
-  row-gap: 0;
-  align-items: start;
+// ─── List (subgrid: columns snap to site grid tracks) ─
+
+/** The list uses the site grid: 12 columns, 8 on tablets, 4 on phones. */
+const listColumn = (desktop, tablet, mobile) => css`
+  grid-column: ${desktop};
+  @media ${GRID.MEDIA_TABLET} { grid-column: ${tablet}; }
+  @media ${GRID.MEDIA_MOBILE} { grid-column: ${mobile}; }
 `;
 
-const LIST_ROW_STACK_GAP = "0.3rem";
-
-// Left preview panel 
-
-const PreviewCell = styled(GridCell)`
-  position: relative;
-  align-self: stretch;
-  /* overflow: hidden; */
-
-  @media ${GRID.MEDIA_MOBILE} {
-    display: none;
-  }
-`;
-
-const PreviewPanel = styled.div`
-  position: absolute;
-  left: 0;
-  right: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-`;
-
-const PreviewImage = styled.div`
-  width: 100%;
-  overflow: hidden;
-  line-height: 0;
-  opacity: ${(p) => (p.$visible ? 1 : 0)};
-  transition: opacity 0.2s ease;
-
-  img {
-    display: block;
-    width: 100%;
-    height: auto;
-  }
-`;
-
-const PreviewTopRow = styled.div`
-  ${typeSmallList}
-  min-width: 0;
-  color: black;
-`;
-
-const PreviewCaptionText = styled.div`
-  ${typeSmallList}
-  min-width: 0;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-`;
-
-// ─── Right list (subgrid: columns snap to site grid tracks) ─
-
-/** List band is 8 cols desktop / 5 tablet / 4 mobile — integer spans sum to that width. */
-const listColProject = css`
-  grid-column: 1 / span 3;
-  @media ${GRID.MEDIA_TABLET} {
-    grid-column: 1 / span 2;
-  }
-  @media ${GRID.MEDIA_MOBILE} {
-    grid-column: 1 / span 2;
-  }
-`;
-
-const listColClient = css`
-  grid-column: 4 / span 3;
-  @media ${GRID.MEDIA_TABLET} {
-    grid-column: 3 / span 2;
-  }
-  @media ${GRID.MEDIA_MOBILE} {
-    grid-column: 3 / span 1;
-  }
-`;
-
-const listColSize = css`
-  grid-column: 7 / span 2;
-  @media ${GRID.MEDIA_TABLET} {
-    grid-column: 5 / span 1;
-  }
-  @media ${GRID.MEDIA_MOBILE} {
-    grid-column: 4 / span 1;
-  }
-`;
+const listColProject = listColumn("1 / span 4", "1 / span 3", "1 / span 2");
+const listColClient = listColumn("5 / span 4", "4 / span 2", "3 / span 1");
+const listColSector = listColumn("9 / span 2", "6 / span 2", "1 / span 2");
+const listColSize = listColumn("11 / span 2", "8 / span 1", "4 / span 1");
 
 const ListContainer = styled.div`
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  grid-template-columns: repeat(${GRID.COLUMNS}, 1fr);
   column-gap: ${GRID.GAP}px;
   width: 100%;
   min-width: 0;
 
   @media ${GRID.MEDIA_TABLET} {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(${GRID.COLUMNS_TABLET}, 1fr);
     column-gap: ${GRID.GAP_TABLET};
   }
 
   @media ${GRID.MEDIA_MOBILE} {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(${GRID.COLUMNS_MOBILE}, 1fr);
     column-gap: ${GRID.GAP_MOBILE};
   }
 `;
@@ -307,6 +234,12 @@ const HeaderClient = styled(HeaderButton)`
   ${listColClient}
 `;
 
+/** On phones the sector sits under the project name, without a heading. */
+const HeaderSector = styled(HeaderButton)`
+  ${listColSector}
+  @media ${GRID.MEDIA_MOBILE} { display: none; }
+`;
+
 const HeaderSize = styled(SizeHeaderButton)`
   ${listColSize}
 `;
@@ -317,6 +250,14 @@ const ListCellProject = styled(Cell)`
 
 const ListCellClient = styled(Cell)`
   ${listColClient}
+`;
+
+const ListCellSector = styled(Cell)`
+  ${listColSector}
+  @media ${GRID.MEDIA_MOBILE} {
+    grid-row: 2;
+    opacity: 0.5;
+  }
 `;
 
 const ListCellSize = styled(SizeCell)`
@@ -335,40 +276,30 @@ const ListRow = styled.div`
 
   ${ListCellProject},
   ${ListCellClient},
+  ${ListCellSector},
   ${ListCellSize} {
     color: inherit;
   }
 `;
 
-function PreviewCaptions({ project }) {
-  if (!project) return null;
-  const { scope, architect } = project;
-  if (!scope && !architect) return null;
-  return (
-    <>
-      {scope && <PreviewCaptionText>{scope}</PreviewCaptionText>}
-      {architect && <PreviewCaptionText>{architect}</PreviewCaptionText>}
-    </>
-  );
-}
+const SortArrowIcon = ({ active, dir }) => (
+  <SortArrow $dir={active ? dir : "asc"}>
+    <polygon points="210.79 116.8 109.85 15.85 98.98 26.72 180.88 108.62 178.31 108.39 20.87 108.39 20.87 125.21 178.31 125.21 180.88 124.99 98.98 206.89 109.85 217.75 210.79 116.8 210.79 116.8" />
+  </SortArrow>
+);
 
 // ─── Component ───────────────────────────────────────────
 
 function ProjectList() {
   const [projects, setProjects] = useState(null);
   const [isRevealed, setIsRevealed] = useState(false);
-  const [sortBy, setSortBy] = useState("project");
+  const [sortBy, setSortBy] = useState("client");
   const [sortDir, setSortDir] = useState("asc");
   const [hoveredProject, setHoveredProject] = useState(null);
-  const [previewProject, setPreviewProject] = useState(null);
-  const [previewTop, setPreviewTop] = useState(0);
 
   const rowsRef = useRef([]);
   const hasAnimated = useRef(false);
-  const previewCellRef = useRef(null);
-  const previewPanelRef = useRef(null);
-  const previewImageRef = useRef(null);
-  const hoveredRowRef = useRef(null);
+  const listRef = useRef(null);
 
   const sorted = useMemo(
     () => (projects ? sortProjects(projects, sortBy, sortDir) : null),
@@ -383,55 +314,6 @@ function ProjectList() {
     setSortBy(key);
     setSortDir("asc");
   }, [sortBy]);
-
-  const updatePreviewPosition = useCallback(() => {
-    const cellEl = previewCellRef.current;
-    const panelEl = previewPanelRef.current;
-    const rowEl = hoveredRowRef.current;
-    if (!cellEl || !panelEl || !rowEl) return;
-
-    const cellRect = cellEl.getBoundingClientRect();
-    const rowRect = rowEl.getBoundingClientRect();
-    const panelHeight = panelEl.offsetHeight;
-    const vh = window.innerHeight;
-
-    // Normal: panel top aligns with row top
-    const alignTop = rowRect.top - cellRect.top;
-
-    if (rowRect.top + panelHeight <= vh) {
-      setPreviewTop(alignTop);
-      return;
-    }
-
-    // Flipped: image bottom aligns with the text baseline of the hovered row
-    const imgEl = previewImageRef.current;
-    const imgBottom = imgEl
-      ? (imgEl.offsetTop + imgEl.offsetHeight)
-      : panelHeight;
-    const baselineY = rowRect.top + rowRect.height * 0.65 - cellRect.top;
-    const flipped = baselineY - imgBottom;
-    setPreviewTop(flipped);
-  }, []);
-
-  const handleRowEnter = useCallback((project, e) => {
-    setHoveredProject(project);
-    setPreviewProject(project);
-    hoveredRowRef.current = e.currentTarget;
-    requestAnimationFrame(updatePreviewPosition);
-  }, [updatePreviewPosition]);
-
-  const handleRowLeave = useCallback(() => {
-    setHoveredProject(null);
-    hoveredRowRef.current = null;
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!hoveredProject) return;
-    const id = requestAnimationFrame(() => {
-      updatePreviewPosition();
-    });
-    return () => cancelAnimationFrame(id);
-  }, [hoveredProject, updatePreviewPosition]);
 
   const refreshKey = useArenaRefresh();
 
@@ -468,13 +350,14 @@ function ProjectList() {
           const architect = getPlainText(findByTitle(channelContents, "Architect"));
           const year = getPlainText(findByTitle(channelContents, "Year"));
           const size = getPlainText(findByTitle(channelContents, "Size"));
+          const sector = getPlainText(findByTitle(channelContents, "Sector"));
 
           const imageBlock = findByTitle(channelContents, "Thumbnail")
             ?? findByTitle(channelContents, "Image")
             ?? channelContents.find((b) => b.image);
           const picture = getPicture(imageBlock);
 
-          return { id: channel.id, name, client, scope, architect, year, size, picture };
+          return { id: channel.id, name, client, scope, architect, year, size, sector, picture };
         }),
       );
 
@@ -511,83 +394,29 @@ function ProjectList() {
     }
   }, [sorted, isRevealed]);
 
-  const previewVisible = !!hoveredProject;
+  /** The column appears once a project has a sector set in the CMS. */
+  const hasSectors = sorted?.some(({ sector }) => sector);
+
+  const sortHeader = (key) => ({
+    type: "button",
+    "aria-pressed": sortBy === key,
+    onClick: () => handleSortClick(key),
+  });
+  const arrow = (key) => <SortArrowIcon active={sortBy === key} dir={sortDir} />;
 
   return (
     <>
     <LoadingOverlay isLoaded={!!sorted} onReveal={() => setIsRevealed(true)} />
     {sorted && <Page>
-      <LayoutGrid as="div">
-        {/* Left: sticky preview panel (cols 1–3) */}
-        <PreviewCell ref={previewCellRef} $start={1} $span={4} $startTablet={1} $spanTablet={3}>
-          <PreviewPanel
-            ref={previewPanelRef}
-            style={{ top: `${previewTop}px` }}
-          >
-            {previewVisible && (
-              <>
-                {previewProject?.year && (
-                  <PreviewTopRow>{previewProject.year}</PreviewTopRow>
-                )}
-                <PreviewImage
-                  ref={previewImageRef}
-                  $visible={!!previewProject?.picture}
-                >
-                  {previewProject?.picture && (
-                    <img
-                      {...previewProject.picture}
-                      sizes={PREVIEW_SIZES}
-                      alt={previewProject.name}
-                      onLoad={updatePreviewPosition}
-                    />
-                  )}
-                </PreviewImage>
-                <PreviewCaptions project={previewProject} />
-              </>
+      <Grid as="div">
+        <GridCell $start={1} $span={12} $startTablet={1} $spanTablet={8} $spanMobile={4}>
+          <ListContainer ref={listRef}>
+            <HeaderProject {...sortHeader("project")}>Project{arrow("project")}</HeaderProject>
+            <HeaderClient {...sortHeader("client")}>Client{arrow("client")}</HeaderClient>
+            {hasSectors && (
+              <HeaderSector {...sortHeader("sector")}>Sector{arrow("sector")}</HeaderSector>
             )}
-          </PreviewPanel>
-        </PreviewCell>
-
-        {/* Right: project list (cols 4–12) */}
-        <GridCell
-          $start={5}
-          $span={8}
-          $startTablet={4}
-          $spanTablet={5}
-          $startMobile={1}
-          $spanMobile={4}
-        >
-          <ListContainer>
-            <HeaderProject
-              type="button"
-              $active={sortBy === "project"}
-              onClick={() => handleSortClick("project")}
-            >
-              Project
-              <SortArrow $dir={sortBy === "project" ? sortDir : "asc"}>
-                <polygon points="210.79 116.8 109.85 15.85 98.98 26.72 180.88 108.62 178.31 108.39 20.87 108.39 20.87 125.21 178.31 125.21 180.88 124.99 98.98 206.89 109.85 217.75 210.79 116.8 210.79 116.8" />
-              </SortArrow>
-            </HeaderProject>
-            <HeaderClient
-              type="button"
-              $active={sortBy === "client"}
-              onClick={() => handleSortClick("client")}
-            >
-              Client
-              <SortArrow $dir={sortBy === "client" ? sortDir : "asc"}>
-                <polygon points="210.79 116.8 109.85 15.85 98.98 26.72 180.88 108.62 178.31 108.39 20.87 108.39 20.87 125.21 178.31 125.21 180.88 124.99 98.98 206.89 109.85 217.75 210.79 116.8 210.79 116.8" />
-              </SortArrow>
-            </HeaderClient>
-            <HeaderSize
-              type="button"
-              $active={sortBy === "size"}
-              onClick={() => handleSortClick("size")}
-            >
-              <SortArrow $dir={sortBy === "size" ? sortDir : "asc"}>
-                <polygon points="210.79 116.8 109.85 15.85 98.98 26.72 180.88 108.62 178.31 108.39 20.87 108.39 20.87 125.21 178.31 125.21 180.88 124.99 98.98 206.89 109.85 217.75 210.79 116.8 210.79 116.8" />
-              </SortArrow>
-              Size
-            </HeaderSize>
+            <HeaderSize {...sortHeader("size")}>{arrow("size")}Size</HeaderSize>
 
             {sorted.map((project, i) => (
               <ListRow
@@ -595,11 +424,12 @@ function ProjectList() {
                 ref={(el) => { rowsRef.current[i] = el; }}
                 style={{ opacity: 0 }}
                 $dimmed={hoveredProject != null && hoveredProject.id !== project.id}
-                onMouseEnter={(e) => handleRowEnter(project, e)}
-                onMouseLeave={handleRowLeave}
+                onMouseEnter={() => setHoveredProject(project)}
+                onMouseLeave={() => setHoveredProject(null)}
               >
                 <ListCellProject>{project.name}</ListCellProject>
                 <ListCellClient>{project.client}</ListCellClient>
+                {project.sector && <ListCellSector>{project.sector}</ListCellSector>}
                 <ListCellSize>
                   <NoUppercase>{formatSizeSf(project.size)}</NoUppercase>
                 </ListCellSize>
@@ -607,7 +437,8 @@ function ProjectList() {
             ))}
           </ListContainer>
         </GridCell>
-      </LayoutGrid>
+      </Grid>
+      <CursorPreview project={hoveredProject} areaRef={listRef} />
     </Page>}
     </>
   );
