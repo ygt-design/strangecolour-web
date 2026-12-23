@@ -1,7 +1,6 @@
 import { useState, useCallback, useRef } from "react";
 import styled from "styled-components";
 import { typeSmallMixed } from "../styles";
-import { GRID } from "../grid/config.js";
 
 const ALIGN_TO_JUSTIFY = {
   start: "flex-start",
@@ -15,16 +14,6 @@ const Wrapper = styled.article`
   gap: 0rem;
   height: 100%;
   justify-content: ${(p) => ALIGN_TO_JUSTIFY[p.$align] ?? "flex-start"};
-
-  &:hover .caption {
-    opacity: 1;
-  }
-
-  @media ${GRID.MEDIA_MOBILE} {
-    .caption {
-      opacity: 1;
-    }
-  }
 `;
 
 const ImageWrap = styled.div`
@@ -62,9 +51,6 @@ const Thumb = styled.img`
 const Title = styled.div`
   ${typeSmallMixed}
   margin-top: ${(p) => p.$captionGap ?? "0.25rem"};
-  font-weight: ${(p) => p.$titleWeight ?? 400} !important;
-  opacity: 0;
-  transition: opacity 0.2s ease;
 
   strong,
   b {
@@ -78,8 +64,6 @@ const Title = styled.div`
 
 const Subtitle = styled.div`
   ${typeSmallMixed}
-  opacity: 0;
-  transition: opacity 0.2s ease;
 
   strong,
   b {
@@ -104,7 +88,6 @@ function ThumbnailItem({
   subtitleHtml,
   align,
   captionGap,
-  titleWeight,
 }) {
   const hasCarousel = images.length > 1;
   const [index, setIndex] = useState(0);
@@ -181,16 +164,10 @@ function ThumbnailItem({
         picture && <Thumb {...picture} sizes={sizes} alt="" loading="lazy" />
       )}
       {title && (
-        <Title
-          className="caption"
-          $captionGap={captionGap}
-          $titleWeight={titleWeight}
-        >
-          {title}
-        </Title>
+        <Title $captionGap={captionGap}>{title}</Title>
       )}
       {subtitleHtml && (
-        <Subtitle className="caption" dangerouslySetInnerHTML={{ __html: subtitleHtml }} />
+        <Subtitle dangerouslySetInnerHTML={{ __html: subtitleHtml }} />
       )}
     </Wrapper>
   );

@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import styled from "styled-components";
 import gsap from "gsap";
 import {
@@ -11,17 +11,12 @@ import ThumbnailItem from "../../components/ThumbnailItem";
 import LoadingOverlay from "../../components/LoadingOverlay";
 import { typeHeadingLg } from "../../styles";
 import { getPicture, gridSizes } from "../../pictures";
-import scarrowUrl from "../../assets/SCARROW.svg";
+import ArrowCursor from "./ArrowCursor";
 import {
   parseLayoutConfig,
   rowToBlocks,
   scaleRow,
 } from "./layoutConfig";
-
-/** Scroll-up cursor: only after real page length + some scroll (avoids early trigger on short layout). */
-const CURRENT_BOTTOM_THRESHOLD_PX = 8;
-const CURRENT_PAGE_OVERFLOW_MIN_PX = 96;
-const CURRENT_MIN_SCROLL_Y_FOR_BOTTOM_UI = 160;
 
 const LargeText = styled.div`
   ${typeHeadingLg}
@@ -52,48 +47,29 @@ const IntroText = styled(LargeText)`
     margin-top: ${(p) => (p.$afterDate ? "0.2rem" : "2.75rem")};
   }
 
-  transition: color 0.45s ease;
-
-  & a {
+  a {
     color: inherit;
     text-decoration: none;
+  }
+
+  /* Point at a paragraph and it stays black while the others fade back. */
+  > p {
     transition: color 0.45s ease;
+
+    @media (prefers-reduced-motion: reduce) { transition: none; }
   }
 
-  & p,
-  & strong,
-  & b,
-  & span {
-    transition: color 0.45s ease;
+  @media (hover: hover) {
+    &:has(> p:hover) > p:not(:hover) { color: var(--color-muted-light); }
   }
 
-  /* Dim non-targets when a category is “active”: pointer (data attr, set in JS
-     so hit-testing matches gaps between inline-block word spans), keyboard
-     (:focus-visible), or press (:active). */
-  &:has([data-category-hover-active]),
-  &:has([data-category-hover]:focus-visible),
-  &:has([data-category-hover]:active) {
-    color: var(--color-muted-light);
-  }
-
-  & [data-category-hover-active],
-  & [data-category-hover]:focus-visible,
-  & [data-category-hover]:active {
-    color: rgb(0, 0, 0);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    &,
-    & a,
-    & p,
-    & strong,
-    & b,
-    & span {
-      transition: none;
-    }
-  }
+  &:has(> p :focus-visible) > p:not(:focus-within) { color: var(--color-muted-light); }
 `;
 
+const Main = styled.main`
+  &[data-arrow-cursor],
+  &[data-arrow-cursor] * { cursor: none !important; }
+`;
 
 const IntroWrap = styled.div`
   grid-column: 1 / -1;
@@ -106,7 +82,6 @@ const IntroWrap = styled.div`
 
 const CurrentGrid = styled(Grid)`
   row-gap: 3rem;
-  cursor: ${(p) => (p.$showTopCursor ? "none" : "auto")};
 
   @media ${GRID.MEDIA_TABLET} {
     row-gap: 2.25rem;
@@ -119,32 +94,6 @@ const CurrentGrid = styled(Grid)`
   > :nth-last-child(1) {
     margin-bottom: 9rem;
   }
-
-  @media (hover: none) {
-    cursor: auto;
-  }
-`;
-
-const BottomTopCursor = styled.div`
-  position: fixed;
-  left: 0;
-  top: 0;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  z-index: 20;
-  user-select: none;
-
-  @media (hover: none) {
-    display: none;
-  }
-`;
-
-const BottomTopArrow = styled.img`
-  display: block;
-  height: clamp(1.5rem, 6vw, 3.5rem);
-  width: auto;
-  object-fit: contain;
-  transform: rotate(-90deg);
 `;
 
 /**
@@ -231,6 +180,9 @@ function distributeColumnsFromConfig(template, totalCols) {
   return rowToBlocks(scaled, totalCols);
 }
 
+/** Space between the navigation and the grid after scrolling down to it. */
+const GRID_TOP_GAP_PX = 24;
+
 /** Longest a picture stays hidden while its file arrives. */
 const PICTURE_WAIT_MS = 1200;
 
@@ -266,60 +218,12 @@ function wrapWords(el) {
   return spans;
 }
 
-/**
- * Mark category hover targets in the intro: every link, plus strong/b that
- * are not already inside a link (mixed CMS: footnote link + bold categories
- * used to leave bold untagged). Clears stale pointer-active markers when CMS
- * HTML changes.
- */
-function tagIntroCategoryTargets(introRoot) {
-  if (!introRoot) return;
-  introRoot
-    .querySelectorAll("[data-category-hover-active]")
-    .forEach((el) => el.removeAttribute("data-category-hover-active"));
-  const nodes = [];
-  introRoot.querySelectorAll("a").forEach((el) => nodes.push(el));
-  introRoot.querySelectorAll("strong, b").forEach((el) => {
-    if (!el.closest("a")) nodes.push(el);
-  });
-  nodes.forEach((el) => {
-    el.dataset.categoryHover = "";
-  });
-}
-
-/**
- * Sync category “active” state from the real event target (not elementFromPoint),
- * so fixed nav / other top layers cannot break hit-testing after scroll.
- */
-function syncIntroCategoryPointerActiveFromEvent(introRoot, e) {
-  if (!introRoot || !(e.target instanceof Element)) return;
-  const { target } = e;
-  if (!introRoot.contains(target)) {
-    clearIntroCategoryPointerActive(introRoot);
-    return;
-  }
-  const next = target.closest("[data-category-hover]");
-  const nextInIntro = next && introRoot.contains(next) ? next : null;
-  const prev = introRoot.querySelector("[data-category-hover-active]");
-  if (prev === nextInIntro) return;
-  prev?.removeAttribute("data-category-hover-active");
-  if (nextInIntro) nextInIntro.setAttribute("data-category-hover-active", "");
-}
-
-function clearIntroCategoryPointerActive(introRoot) {
-  introRoot
-    ?.querySelector("[data-category-hover-active]")
-    ?.removeAttribute("data-category-hover-active");
-}
-
 function Current() {
   const [data, setData] = useState(null);
   const [isRevealed, setIsRevealed] = useState(false);
-  const [isAtBottom, setIsAtBottom] = useState(false);
-  const [bottomCursor, setBottomCursor] = useState(null);
+  const mainRef = useRef(null);
   const textRefs = useRef([]);
   const thumbCellRefs = useRef([]);
-  const introTextRef = useRef(null);
   const hasAnimated = useRef(false);
   const revealedCells = useRef(new WeakSet());
   const refreshKey = useArenaRefresh();
@@ -416,11 +320,6 @@ function Current() {
     return () => { cancelled = true; };
   }, [refreshKey]);
 
-  useLayoutEffect(() => {
-    if (!data?.introBlock) return;
-    tagIntroCategoryTargets(introTextRef.current);
-  }, [data?.introBlock]);
-
   useEffect(() => {
     if (!data || !isRevealed || hasAnimated.current) return;
     hasAnimated.current = true;
@@ -431,7 +330,6 @@ function Current() {
       el.style.opacity = "1";
       allWords.push(...wrapWords(el));
     });
-    tagIntroCategoryTargets(introTextRef.current);
     if (allWords.length) {
       gsap.fromTo(
         allWords,
@@ -492,68 +390,19 @@ function Current() {
     };
   }, [data, isRevealed]);
 
-  useEffect(() => {
-    function updateBottomState() {
-      const doc = document.documentElement;
-      const { scrollY, innerHeight } = window;
-      const { scrollHeight } = doc;
-      const hasOverflow = scrollHeight > innerHeight + CURRENT_PAGE_OVERFLOW_MIN_PX;
-      const nearBottom =
-        scrollY + innerHeight >= scrollHeight - CURRENT_BOTTOM_THRESHOLD_PX;
-      const atBottom =
-        hasOverflow &&
-        scrollY >= CURRENT_MIN_SCROLL_Y_FOR_BOTTOM_UI &&
-        nearBottom;
-      setIsAtBottom(atBottom);
-    }
-
-    updateBottomState();
-    window.addEventListener("scroll", updateBottomState, { passive: true });
-    window.addEventListener("resize", updateBottomState);
-    return () => {
-      window.removeEventListener("scroll", updateBottomState);
-      window.removeEventListener("resize", updateBottomState);
-    };
-  }, [data]);
-
-  useEffect(() => {
-    if (!isAtBottom) setBottomCursor(null);
-  }, [isAtBottom]);
-
-  const handleBottomMouseMove = useCallback((e) => {
-    if (!isAtBottom) return;
-    setBottomCursor({ x: e.clientX, y: e.clientY });
-  }, [isAtBottom]);
-
-  const handleBottomMouseLeave = useCallback(() => {
-    setBottomCursor(null);
-  }, []);
-
-  const handleBottomClickCapture = useCallback((e) => {
-    if (!isAtBottom) return;
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [isAtBottom]);
-
-  const handleIntroPointerMove = useCallback((e) => {
-    const root = introTextRef.current;
-    if (root && !root.querySelector("[data-category-hover]")) {
-      tagIntroCategoryTargets(root);
-    }
-    syncIntroCategoryPointerActiveFromEvent(root, e);
-  }, []);
-
-  const handleIntroPointerLeave = useCallback(() => {
-    clearIntroCategoryPointerActive(introTextRef.current);
+  /** Scroll position that brings the first picture just under the navigation. */
+  const getGridTop = useCallback(() => {
+    const first = thumbCellRefs.current.find(Boolean);
+    if (!first) return window.innerHeight;
+    const navHeight = document.querySelector("header")?.offsetHeight ?? 0;
+    return first.getBoundingClientRect().top + window.scrollY - navHeight - GRID_TOP_GAP_PX;
   }, []);
 
   const { dateBlock, introBlock, restTextBlocks, thumbnails, rowPattern, shiftPattern, layoutRows } = data ?? {};
 
   // Stable innerHTML objects — React 19 re-applies dangerouslySetInnerHTML when the
-  // prop object reference changes, which wipes out DOM modifications made by wrapWords
-  // and tagIntroCategoryTargets. Memoising keeps the same object across re-renders.
+  // prop object reference changes, which wipes out DOM modifications made by wrapWords.
+  // Memoising keeps the same object across re-renders.
   const textBlockHtml = useMemo(() => {
     if (!data) return {};
     const map = {};
@@ -578,10 +427,7 @@ function Current() {
             <DateBlock dangerouslySetInnerHTML={textBlockHtml[block.id]} />
           ) : isIntro ? (
             <IntroText
-              ref={introTextRef}
               $afterDate={false}
-              onMouseMove={handleIntroPointerMove}
-              onMouseLeave={handleIntroPointerLeave}
               dangerouslySetInnerHTML={textBlockHtml[block.id]}
             />
           ) : (
@@ -647,7 +493,6 @@ function Current() {
                 subtitleHtml={subtitle?.content?.html ?? null}
                 align={rowAlign}
                 captionGap="0.5rem"
-                titleWeight={500}
               />
             </GridCell>
           );
@@ -659,21 +504,13 @@ function Current() {
     <>
       <LoadingOverlay isLoaded={!!data} onReveal={() => setIsRevealed(true)} />
       {data && (
-        <main
-          onMouseMove={handleBottomMouseMove}
-          onMouseLeave={handleBottomMouseLeave}
-          onClickCapture={handleBottomClickCapture}
-        >
-          <CurrentGrid as="div" $showTopCursor={isAtBottom}>
+        <Main ref={mainRef}>
+          <CurrentGrid as="div">
             {textCells}
             {thumbnailCells}
           </CurrentGrid>
-          {isAtBottom && bottomCursor && (
-            <BottomTopCursor style={{ left: bottomCursor.x, top: bottomCursor.y }}>
-              <BottomTopArrow src={scarrowUrl} alt="" aria-hidden />
-            </BottomTopCursor>
-          )}
-        </main>
+          <ArrowCursor areaRef={mainRef} getTarget={getGridTop} />
+        </Main>
       )}
     </>
   );
