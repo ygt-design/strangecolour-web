@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import styled from "styled-components";
 import {
   getChannelContentsByTitle,
@@ -8,7 +8,8 @@ import {
 import { Grid, GridCell, GRID } from "../../grid";
 import { typeBody, typeSmallMixed } from "../../styles";
 import LoadingOverlay from "../../components/LoadingOverlay";
-import { getPicture, preloadPicture } from "../../pictures";
+import { getPicture } from "../../pictures";
+import { ORDER_BLOCK_TITLE, orderProjects, parseOrder } from "./projectOrder";
 import scarrowUrl from "../../assets/SCARROW.svg";
 
 // ─── Helpers ─────────────────────────────────────────────
@@ -66,10 +67,11 @@ function parseProjectName(channelTitle) {
   return channelTitle.trim();
 }
 
-
-
-/** How many slides ahead and behind to have ready. */
-const PRELOAD_SLIDES = 2;
+/** Slides either side of the current one to keep ready. */
+const READY_SLIDES = 2;
+const FADE_MS = 320;
+/** Longest to hold the current slide while the next one arrives. */
+const MAX_WAIT_MS = 4000;
 
 /** Slides fill 10 of 12 columns, unless the screen height limits them first. */
 function slideSizes({ width, height }) {
@@ -77,7 +79,14 @@ function slideSizes({ width, height }) {
   return `min(100vw, calc((100vh - 10rem) * ${(width / height).toFixed(3)}))`;
 }
 
-const FADE_MS = 220;
+/** Picture is downloaded and decoded, so showing it can't stall mid-fade. */
+function whenReady(img) {
+  if (!img) return Promise.resolve();
+  return Promise.race([
+    img.decode().catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, MAX_WAIT_MS)),
+  ]);
+}
 
 // ─── Styled components ───────────────────────────────────
 
@@ -103,32 +112,38 @@ const SlideGrid = styled(Grid)`
   }
 `;
 
-const SlideContent = styled.div`
-  flex: 1;
-`;
-
-const FadeWrap = styled.div`
-  width: 100%;
-  opacity: ${(p) => (p.$isVisible ? 1 : 0)};
-  transition: opacity ${FADE_MS}ms ease;
-`;
-
-const ImageWrap = styled.div`
-  width: 100%;
-  display: flex;
+/** Layers share one cell, so a slide fades in over the one before it. */
+const Stack = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
+  width: 100%;
 
-  img {
-    display: block;
-    width: 100%;
-    height: auto;
-    object-fit: contain;
-    max-height: calc(100dvh - 10rem);
+  > * { grid-area: 1 / 1; }
+`;
 
-    @media ${GRID.MEDIA_LARGE} {
-      max-height: calc(100dvh - 13rem);
-    }
+/**
+ * The incoming layer sits on top and appears quickly; the outgoing one holds
+ * underneath before leaving. That keeps the page from showing white in between.
+ */
+const Layer = styled.div`
+  min-width: 0;
+  opacity: ${(p) => (p.$active ? 1 : 0)};
+  z-index: ${(p) => (p.$active ? 1 : 0)};
+  transition: opacity ${FADE_MS}ms ${(p) => (p.$active ? "ease-out" : "cubic-bezier(0.8, 0, 1, 1)")};
+
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+`;
+
+const SlideImage = styled.img`
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  max-height: calc(100dvh - 10rem);
+
+  @media ${GRID.MEDIA_LARGE} {
+    max-height: calc(100dvh - 13rem);
   }
 `;
 
@@ -165,7 +180,7 @@ const NavButton = styled.button`
   border: none;
   padding: 0;
   margin: 0;
-  z-index: 1;
+  z-index: 2;
   cursor: none;
   -webkit-tap-highlight-color: transparent;
 
@@ -193,41 +208,43 @@ const NextButton = styled(NavButton)`
 
 const CustomCursor = styled.div`
   position: fixed;
+  top: 0;
+  left: 0;
   pointer-events: none;
-  z-index: 2;
-  transform: translate(-50%, -50%);
+  z-index: 3;
   user-select: none;
+  visibility: ${(p) => (p.$direction ? "visible" : "hidden")};
+  /* Dark on the page, light over dark pictures — as on Current. */
+  mix-blend-mode: difference;
+
+  img {
+    display: block;
+    height: clamp(1.5rem, 7vw, 4rem);
+    width: auto;
+    filter: invert(1);
+    transform: translate(-50%, -50%) ${(p) => (p.$direction === "prev" ? "scaleX(-1)" : "")};
+  }
 
   @media (hover: none) {
     display: none;
   }
 `;
 
-const CursorArrowImg = styled.img`
-  display: block;
-  height: clamp(1.5rem, 7vw, 4rem);
-  width: auto;
-  object-fit: contain;
-  transform: ${(p) => (p.$flip ? "scaleX(-1)" : "none")};
-`;
-
 // ─── Component ───────────────────────────────────────────
 
-function Past() {
-  const [projects, setProjects] = useState(null);
-  const [slides, setSlides] = useState([]);
-  const [index, setIndex] = useState(0);
-  const [isImageVisible, setIsImageVisible] = useState(true);
-  const [isTextVisible, setIsTextVisible] = useState(true);
-  const [cursor, setCursor] = useState(null);
-  const transitioningRef = useRef(false);
-  const pendingIndexRef = useRef(null);
-  const refreshKey = useArenaRefresh();
+const captionOf = ({ name, client }) => [name, client].filter(Boolean).join(", ");
 
-  const handleMouseMove = useCallback((e, direction) => {
-    setCursor({ x: e.clientX, y: e.clientY, direction });
-  }, []);
-  const handleMouseLeave = useCallback(() => setCursor(null), []);
+function Past() {
+  /** Every picture of every project, in playing order. Null until loaded. */
+  const [slides, setSlides] = useState(null);
+  /** Slide on screen, by key so it survives a content refresh. */
+  const [currentKey, setCurrentKey] = useState(null);
+  /** Where the clicks so far lead; ahead of the current slide while it loads. */
+  const [targetKey, setTargetKey] = useState(null);
+  const [cursorDirection, setCursorDirection] = useState(null);
+  const cursorRef = useRef(null);
+  const imageRefs = useRef(new Map());
+  const refreshKey = useArenaRefresh();
 
   useEffect(() => {
     let cancelled = false;
@@ -247,111 +264,85 @@ function Past() {
         pastChannels.map(async (channel) => {
           const slug = channel.slug ?? String(channel.id);
           const channelContents = await fetchAllChannelContents(slug, { skipCache });
-
-          if (import.meta.env.DEV) {
-            console.log("[Past] → channel:", channel.title, {
-              slug,
-              totalBlocks: channelContents.length,
-              titles: channelContents.map((b) => b.title),
-              types: channelContents.map((b) => b.type),
-            });
-          }
-
-          const pictures = collectProjectPictures(channelContents);
-          const name = parseProjectName(channel.title);
-          const client = getPlainText(findByTitle(channelContents, "Client"));
-
-          return { channel, pictures, name, client };
+          return {
+            id: channel.id,
+            pictures: collectProjectPictures(channelContents),
+            name: parseProjectName(channel.title),
+            client: getPlainText(findByTitle(channelContents, "Client")),
+          };
         })
       );
+      if (cancelled) return;
 
-      if (!cancelled) {
-        const flatSlides = [];
-        loaded.forEach((proj, projectIndex) => {
-          proj.pictures.forEach((picture, imageIndex) => {
-            flatSlides.push({
-              picture,
-              projectIndex,
-              imageIndex,
-              name: proj.name,
-              client: proj.client,
-            });
-          });
-        });
+      // Projects without pictures have nothing to show here.
+      const shown = loaded.filter(({ pictures }) => pictures.length > 0);
+      const chosen = parseOrder(findByTitle(contents, ORDER_BLOCK_TITLE));
+      const next = orderProjects(shown, chosen).flatMap(({ id, pictures, name, client }) =>
+        pictures.map((picture) => ({ key: `${id}:${picture.src}`, projectId: id, picture, name, client })),
+      );
 
-        setProjects(loaded);
-        setSlides(flatSlides);
-        setIndex(0);
-      }
+      // Refreshing in the background shouldn't move the visitor.
+      const keep = (key) => (next.some((slide) => slide.key === key) ? key : next[0]?.key ?? null);
+      setSlides(next);
+      setCurrentKey(keep);
+      setTargetKey(keep);
     }
 
     load().catch((err) => console.error("Past: fetch failed", err));
     return () => { cancelled = true; };
   }, [refreshKey]);
 
+  // Move on once the slide is ready. Clicking again meanwhile replaces the target.
   useEffect(() => {
-    const count = slides.length;
-    for (let step = 1; step <= Math.min(PRELOAD_SLIDES, count - 1); step++) {
-      [index + step, index - step].forEach((i) => {
-        const { picture } = slides[(i + count) % count];
-        preloadPicture(picture, slideSizes(picture));
-      });
-    }
-  }, [slides, index]);
+    if (targetKey === currentKey) return;
+    let replaced = false;
+    whenReady(imageRefs.current.get(targetKey)).then(() => {
+      if (!replaced) setCurrentKey(targetKey);
+    });
+    return () => { replaced = true; };
+  }, [targetKey, currentKey]);
 
-  const showSlide = useCallback(() => {
-    setIsImageVisible(true);
-    setIsTextVisible(true);
-    transitioningRef.current = false;
-  }, []);
+  const count = slides?.length ?? 0;
 
-  const handleImageLoad = useCallback(() => {
-    if (pendingIndexRef.current !== null) {
-      pendingIndexRef.current = null;
-      showSlide();
-    }
-  }, [showSlide]);
-
-  const changeSlide = useCallback((direction) => {
-    if (!slides || slides.length < 2 || transitioningRef.current) return;
-    transitioningRef.current = true;
-
-    const nextIndex = direction === "prev"
-      ? (index <= 0 ? slides.length - 1 : index - 1)
-      : (index >= slides.length - 1 ? 0 : index + 1);
-
-    const currentSlide = slides[index];
-    const nextSlide = slides[nextIndex];
-    const sameText =
-      currentSlide?.name === nextSlide?.name &&
-      currentSlide?.client === nextSlide?.client;
-
-    setIsImageVisible(false);
-    if (!sameText) setIsTextVisible(false);
-
-    setTimeout(() => {
-      pendingIndexRef.current = nextIndex;
-      setIndex(nextIndex);
-
-      if (!nextSlide?.picture) {
-        showSlide();
+  /** Slides around the current one and the target, in the page so they can fade. */
+  const layers = useMemo(() => {
+    const near = new Map();
+    [currentKey, targetKey].forEach((centre) => {
+      const index = slides?.findIndex(({ key }) => key === centre) ?? -1;
+      if (index === -1) return;
+      for (let step = -READY_SLIDES; step <= READY_SLIDES; step++) {
+        // Twice around, so a short list never gives a negative index.
+        const slide = slides[(index + step + count * READY_SLIDES) % count];
+        near.set(slide.key, slide);
       }
-    }, FADE_MS);
-  }, [slides, index, showSlide]);
+    });
+    return [...near.values()];
+  }, [slides, currentKey, targetKey, count]);
 
-  const prev = useCallback(() => changeSlide("prev"), [changeSlide]);
-  const next = useCallback(() => changeSlide("next"), [changeSlide]);
+  const captions = useMemo(
+    () => [...new Map((slides ?? []).map((slide) => [slide.projectId, slide])).values()],
+    [slides],
+  );
 
-  const current = slides[index];
-  const picture = current?.picture ?? null;
-  const name = current?.name ?? "";
-  const client = current?.client ?? "";
-  const hasMultiple = slides.length > 1;
+  function step(by) {
+    setTargetKey((from) => {
+      const index = slides.findIndex(({ key }) => key === from);
+      return slides[(index + by + count) % count].key;
+    });
+  }
+
+  const moveCursor = (direction) => (e) => {
+    cursorRef.current.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+    setCursorDirection(direction);
+  };
+  const hideCursor = () => setCursorDirection(null);
+
+  const current = slides?.find(({ key }) => key === currentKey);
 
   return (
     <>
-    <LoadingOverlay isLoaded={!!projects} />
-    {projects && slides.length === 0 && (
+    <LoadingOverlay isLoaded={!!slides} />
+    {slides && count === 0 && (
       <Stage>
         <Grid as="div">
           <GridCell $span={12} $spanMobile={4}>
@@ -360,80 +351,78 @@ function Past() {
         </Grid>
       </Stage>
     )}
-    {projects && slides.length > 0 && <Stage>
-      {hasMultiple && (
+    {current && <Stage>
+      {count > 1 && (
         <>
           <PrevButton
             type="button"
-            aria-label="Previous project"
-            onClick={prev}
-            onMouseMove={(e) => handleMouseMove(e, "prev")}
-            onMouseLeave={handleMouseLeave}
+            aria-label="Previous picture"
+            onClick={() => step(-1)}
+            onMouseMove={moveCursor("prev")}
+            onMouseLeave={hideCursor}
           />
           <NextButton
             type="button"
-            aria-label="Next project"
-            onClick={next}
-            onMouseMove={(e) => handleMouseMove(e, "next")}
-            onMouseLeave={handleMouseLeave}
+            aria-label="Next picture"
+            onClick={() => step(1)}
+            onMouseMove={moveCursor("next")}
+            onMouseLeave={hideCursor}
           />
-
-          {cursor && (
-            <CustomCursor style={{ left: cursor.x, top: cursor.y }}>
-              <CursorArrowImg
-                src={scarrowUrl}
-                alt=""
-                aria-hidden
-                $flip={cursor.direction === "prev"}
-              />
-            </CustomCursor>
-          )}
+          <CustomCursor ref={cursorRef} $direction={cursorDirection} aria-hidden>
+            <img src={scarrowUrl} alt="" />
+          </CustomCursor>
         </>
       )}
 
-      <SlideContent>
-        <SlideGrid as="div">
-          <ImageCell
-            $rowStart={1}
-            $rowSpan={1}
-            $start={2}
-            $span={10}
-            $startTablet={2}
-            $spanTablet={6}
-            $spanMobile={4}
-          >
-            <FadeWrap $isVisible={isImageVisible}>
-              {picture && (
-                <ImageWrap>
-                  <img
-                    {...picture}
-                    sizes={slideSizes(picture)}
-                    alt={name}
-                    onLoad={handleImageLoad}
-                    onError={handleImageLoad}
-                  />
-                </ImageWrap>
-              )}
-            </FadeWrap>
-          </ImageCell>
+      <SlideGrid as="div">
+        <ImageCell
+          $rowStart={1}
+          $rowSpan={1}
+          $start={2}
+          $span={10}
+          $startTablet={2}
+          $spanTablet={6}
+          $spanMobile={4}
+        >
+          <Stack>
+            {layers.map(({ key, picture, name }) => (
+              <Layer key={key} $active={key === currentKey} aria-hidden={key !== currentKey}>
+                <SlideImage
+                  ref={(img) => {
+                    if (img) imageRefs.current.set(key, img);
+                    else imageRefs.current.delete(key);
+                  }}
+                  {...picture}
+                  sizes={slideSizes(picture)}
+                  alt={name}
+                />
+              </Layer>
+            ))}
+          </Stack>
+        </ImageCell>
 
-          <GridCell
-            $rowStart={2}
-            $rowSpan={1}
-            $start={1}
-            $span={12}
-            $startTablet={1}
-            $spanTablet={8}
-            $spanMobile={4}
-          >
-            <FadeWrap $isVisible={isTextVisible}>
-              <MetaLine>
-                {[name, client].filter(Boolean).join(", ")}
-              </MetaLine>
-            </FadeWrap>
-          </GridCell>
-        </SlideGrid>
-      </SlideContent>
+        <GridCell
+          $rowStart={2}
+          $rowSpan={1}
+          $start={1}
+          $span={12}
+          $startTablet={1}
+          $spanTablet={8}
+          $spanMobile={4}
+        >
+          <Stack>
+            {captions.map((slide) => (
+              <Layer
+                key={slide.projectId}
+                $active={slide.projectId === current.projectId}
+                aria-hidden={slide.projectId !== current.projectId}
+              >
+                <MetaLine>{captionOf(slide)}</MetaLine>
+              </Layer>
+            ))}
+          </Stack>
+        </GridCell>
+      </SlideGrid>
     </Stage>}
     </>
   );

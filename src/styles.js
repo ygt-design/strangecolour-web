@@ -162,6 +162,7 @@ const GlobalStyle = createGlobalStyle`
   }
 
   html {
+    background: white;
     overflow-x: hidden;
   }
 
