@@ -1,10 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import styled from "styled-components";
-import {
-  getChannelContentsByTitle,
-  fetchAllChannelContents,
-  useArenaRefresh,
-} from "../../arena";
+import { usePage } from "../../arena";
+import LoadError from "../../components/LoadError";
 import { Grid, GridCell, GRID } from "../../grid";
 import { typeBody, typeSmallMixed } from "../../styles";
 import LoadingOverlay from "../../components/LoadingOverlay";
@@ -234,70 +231,49 @@ const CustomCursor = styled.div`
 
 const captionOf = ({ name, client }) => [name, client].filter(Boolean).join(", ");
 
+/** Every picture of every project, in playing order. */
+function readPage({ contents, entries }) {
+  const projects = contents
+    .filter(({ type, title }) => type === "Channel" && title?.startsWith("→"))
+    .map((channel) => {
+      const blocks = entries[channel.id] ?? [];
+      return {
+        id: channel.id,
+        pictures: collectProjectPictures(blocks),
+        name: parseProjectName(channel.title),
+        client: getPlainText(findByTitle(blocks, "Client")),
+      };
+    })
+    // Projects without pictures have nothing to show here.
+    .filter(({ pictures }) => pictures.length > 0);
+
+  const chosen = parseOrder(findByTitle(contents, ORDER_BLOCK_TITLE));
+  return orderProjects(projects, chosen).flatMap(({ id, pictures, name, client }) =>
+    pictures.map((picture) => ({ key: `${id}:${picture.src}`, projectId: id, picture, name, client })),
+  );
+}
+
 function Past() {
-  /** Every picture of every project, in playing order. Null until loaded. */
-  const [slides, setSlides] = useState(null);
+  const { page, failed, retry } = usePage("past");
+  const slides = useMemo(() => page && readPage(page), [page]);
   /** Slide on screen, by key so it survives a content refresh. */
-  const [currentKey, setCurrentKey] = useState(null);
+  const [shownKey, setShownKey] = useState(null);
   /** Where the clicks so far lead; ahead of the current slide while it loads. */
-  const [targetKey, setTargetKey] = useState(null);
+  const [clickedKey, setClickedKey] = useState(null);
   const [cursorDirection, setCursorDirection] = useState(null);
   const cursorRef = useRef(null);
+
+  // The first slide until something else is chosen, or if the chosen one is gone.
+  const existing = (key) => (slides?.some((slide) => slide.key === key) ? key : slides?.[0]?.key ?? null);
+  const currentKey = existing(shownKey);
+  const targetKey = existing(clickedKey);
   const imageRefs = useRef(new Map());
-  const refreshKey = useArenaRefresh();
-
-  useEffect(() => {
-    let cancelled = false;
-    const skipCache = refreshKey > 0;
-
-    async function load() {
-      const contents = await getChannelContentsByTitle("Page / Past", undefined, { skipCache });
-
-      const pastChannels = contents.filter(
-        (item) =>
-          item.type === "Channel" &&
-          typeof item.title === "string" &&
-          item.title.startsWith("→")
-      );
-
-      const loaded = await Promise.all(
-        pastChannels.map(async (channel) => {
-          const slug = channel.slug ?? String(channel.id);
-          const channelContents = await fetchAllChannelContents(slug, { skipCache });
-          return {
-            id: channel.id,
-            pictures: collectProjectPictures(channelContents),
-            name: parseProjectName(channel.title),
-            client: getPlainText(findByTitle(channelContents, "Client")),
-          };
-        })
-      );
-      if (cancelled) return;
-
-      // Projects without pictures have nothing to show here.
-      const shown = loaded.filter(({ pictures }) => pictures.length > 0);
-      const chosen = parseOrder(findByTitle(contents, ORDER_BLOCK_TITLE));
-      const next = orderProjects(shown, chosen).flatMap(({ id, pictures, name, client }) =>
-        pictures.map((picture) => ({ key: `${id}:${picture.src}`, projectId: id, picture, name, client })),
-      );
-
-      // Refreshing in the background shouldn't move the visitor.
-      const keep = (key) => (next.some((slide) => slide.key === key) ? key : next[0]?.key ?? null);
-      setSlides(next);
-      setCurrentKey(keep);
-      setTargetKey(keep);
-    }
-
-    load().catch((err) => console.error("Past: fetch failed", err));
-    return () => { cancelled = true; };
-  }, [refreshKey]);
-
   // Move on once the slide is ready. Clicking again meanwhile replaces the target.
   useEffect(() => {
     if (targetKey === currentKey) return;
     let replaced = false;
     whenReady(imageRefs.current.get(targetKey)).then(() => {
-      if (!replaced) setCurrentKey(targetKey);
+      if (!replaced) setShownKey(targetKey);
     });
     return () => { replaced = true; };
   }, [targetKey, currentKey]);
@@ -325,9 +301,9 @@ function Past() {
   );
 
   function step(by) {
-    setTargetKey((from) => {
-      const index = slides.findIndex(({ key }) => key === from);
-      return slides[(index + by + count) % count].key;
+    setClickedKey((clicked) => {
+      const from = Math.max(0, slides.findIndex(({ key }) => key === clicked));
+      return slides[(from + by + count) % count].key;
     });
   }
 
@@ -341,7 +317,8 @@ function Past() {
 
   return (
     <>
-    <LoadingOverlay isLoaded={!!slides} />
+    <LoadingOverlay isLoaded={!!slides || failed} />
+    {failed && <LoadError onRetry={retry} />}
     {slides && count === 0 && (
       <Stage>
         <Grid as="div">

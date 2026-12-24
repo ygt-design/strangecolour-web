@@ -7,11 +7,8 @@ import {
 } from "react";
 import styled, { css } from "styled-components";
 import gsap from "gsap";
-import {
-  getChannelContentsByTitle,
-  fetchAllChannelContents,
-  useArenaRefresh,
-} from "../../arena";
+import { usePage } from "../../arena";
+import LoadError from "../../components/LoadError";
 import { Grid, GridCell, GRID } from "../../grid";
 import { typeSmallList, typeSmallListGridRowMargin } from "../../styles";
 import { getPicture, preloadPicture } from "../../pictures";
@@ -290,8 +287,34 @@ const SortArrowIcon = ({ active, dir }) => (
 
 // ─── Component ───────────────────────────────────────────
 
+function readPage({ contents, entries }) {
+  return contents
+    .filter(({ type, title }) => type === "Channel" && title?.startsWith("→"))
+    .map((channel) => {
+      // An entry the server couldn't read still shows by name.
+      const blocks = entries[channel.id] ?? [];
+      const text = (title) => getPlainText(findByTitle(blocks, title));
+      return {
+        id: channel.id,
+        name: parseProjectName(channel.title),
+        client: text("Client"),
+        scope: text("Scope"),
+        architect: text("Architect"),
+        year: text("Year"),
+        size: text("Size"),
+        sector: text("Sector"),
+        picture: getPicture(
+          findByTitle(blocks, "Thumbnail") ??
+            findByTitle(blocks, "Image") ??
+            blocks.find((block) => block.image),
+        ),
+      };
+    });
+}
+
 function ProjectList() {
-  const [projects, setProjects] = useState(null);
+  const { page, failed, retry } = usePage("project-list");
+  const projects = useMemo(() => page && readPage(page), [page]);
   const [isRevealed, setIsRevealed] = useState(false);
   const [sortBy, setSortBy] = useState("client");
   const [sortDir, setSortDir] = useState("asc");
@@ -315,64 +338,11 @@ function ProjectList() {
     setSortDir("asc");
   }, [sortBy]);
 
-  const refreshKey = useArenaRefresh();
-
+  // Previews appear on hover, so have them ready. Phones don't show them.
   useEffect(() => {
-    let cancelled = false;
-    const skipCache = refreshKey > 0;
-
-    async function load() {
-      const contents = await getChannelContentsByTitle("Page / Project List", undefined, { skipCache });
-
-      const projectChannels = contents.filter(
-        (item) =>
-          item.type === "Channel" &&
-          typeof item.title === "string" &&
-          item.title.startsWith("→"),
-      );
-
-      const loaded = await Promise.all(
-        projectChannels.map(async (channel) => {
-          const slug = channel.slug ?? String(channel.id);
-          const channelContents = await fetchAllChannelContents(slug, { skipCache });
-
-          if (import.meta.env.DEV) {
-            console.log("[ProjectList] channel:", channel.title, {
-              slug,
-              totalBlocks: channelContents.length,
-              titles: channelContents.map((b) => b.title),
-            });
-          }
-
-          const name = parseProjectName(channel.title);
-          const client = getPlainText(findByTitle(channelContents, "Client"));
-          const scope = getPlainText(findByTitle(channelContents, "Scope"));
-          const architect = getPlainText(findByTitle(channelContents, "Architect"));
-          const year = getPlainText(findByTitle(channelContents, "Year"));
-          const size = getPlainText(findByTitle(channelContents, "Size"));
-          const sector = getPlainText(findByTitle(channelContents, "Sector"));
-
-          const imageBlock = findByTitle(channelContents, "Thumbnail")
-            ?? findByTitle(channelContents, "Image")
-            ?? channelContents.find((b) => b.image);
-          const picture = getPicture(imageBlock);
-
-          return { id: channel.id, name, client, scope, architect, year, size, sector, picture };
-        }),
-      );
-
-      if (!cancelled) {
-        // Previews appear on hover, so have them ready. Phones don't show them.
-        if (!window.matchMedia(GRID.MEDIA_MOBILE).matches) {
-          loaded.forEach(({ picture }) => preloadPicture(picture, PREVIEW_SIZES));
-        }
-        setProjects(loaded);
-      }
-    }
-
-    load().catch((err) => console.error("ProjectList: fetch failed", err));
-    return () => { cancelled = true; };
-  }, [refreshKey]);
+    if (!projects || window.matchMedia(GRID.MEDIA_MOBILE).matches) return;
+    projects.forEach(({ picture }) => preloadPicture(picture, PREVIEW_SIZES));
+  }, [projects]);
 
   useEffect(() => {
     if (!sorted || !isRevealed || hasAnimated.current) return;
@@ -406,7 +376,8 @@ function ProjectList() {
 
   return (
     <>
-    <LoadingOverlay isLoaded={!!sorted} onReveal={() => setIsRevealed(true)} />
+    <LoadingOverlay isLoaded={!!sorted || failed} onReveal={() => setIsRevealed(true)} />
+    {failed && <LoadError onRetry={retry} />}
     {sorted && <Page>
       <Grid as="div">
         <GridCell $start={1} $span={12} $startTablet={1} $spanTablet={8} $spanMobile={4}>

@@ -1,12 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import styled, { css } from "styled-components";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import {
-  getChannelContentsByTitle,
-  useArenaRefresh,
-} from "../../arena";
+import { usePage } from "../../arena";
+import LoadError from "../../components/LoadError";
 import { Grid, GridCell, GRID } from "../../grid";
 import {
   typeBody,
@@ -797,13 +795,55 @@ const LegalModalRichBody = styled.div`
 
 // ─── Component ───────────────────────────────────────────
 
+/** Sorts the page channel's blocks into what the page shows. */
+function readPage({ contents }) {
+  const lead = getBlockContent(findByTitle(contents, "Lead"));
+  const body = getBlockContent(findByTitle(contents, "Body"));
+  const imageBlock = findByTitle(contents, "Image");
+  const bgImageBlock = findByTitle(contents, "bg-Image");
+  const scope = getBlockContent(findByTitle(contents, "Scope"));
+  const contact = getBlockContent(findByTitle(contents, "Contact"));
+  const collaborators = getBlockContent(findByTitle(contents, "Collaborators"));
+  const donations = getBlockContent(findByTitle(contents, "Donations"));
+  const notesLegalBlock = findFirstByTitles(contents, [
+    "Notes and Legal",
+    "Notes & Legal",
+    "Notes + Legal",
+    "Notes and legal",
+    "Legal notes",
+  ]);
+  let notesLegal = getBlockContent(notesLegalBlock);
+  notesLegal = {
+    ...notesLegal,
+    html: normalizeLegalHtmlNewlines(notesLegal.html),
+  };
+
+  const picture = getPicture(imageBlock);
+  const bgImageUrl = getLargeUrl(bgImageBlock);
+  const imageAspect = imageBlock?.image
+    ? imageBlock.image.width / imageBlock.image.height
+    : null;
+
+  return {
+    lead,
+    body,
+    picture,
+    bgImageUrl,
+    imageAspect,
+    scope,
+    contact,
+    collaborators,
+    donations,
+    notesLegal,
+  };
+}
+
 function OurPractice() {
-  const [data, setData] = useState(null);
+  const { page, failed, retry } = usePage("our-practice");
   const [isRevealed, setIsRevealed] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const legalTriggerRef = useRef(null);
   const legalModalRef = useRef(null);
-  const refreshKey = useArenaRefresh();
 
   const closeLegalModal = useCallback(() => {
     setLegalModalOpen(false);
@@ -820,67 +860,7 @@ function OurPractice() {
     sectionPairs.current[pairIndex][slot] = el;
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    const skipCache = refreshKey > 0;
-
-    async function load() {
-      const contents = await getChannelContentsByTitle("Page / Our Practice", undefined, { skipCache });
-
-      if (import.meta.env.DEV) {
-        console.log("[OurPractice] contents:", contents.map((b) => ({
-          title: b.title,
-          type: b.type,
-          position: b.connection?.position,
-        })));
-      }
-
-      const lead = getBlockContent(findByTitle(contents, "Lead"));
-      const body = getBlockContent(findByTitle(contents, "Body"));
-      const imageBlock = findByTitle(contents, "Image");
-      const bgImageBlock = findByTitle(contents, "bg-Image");
-      const scope = getBlockContent(findByTitle(contents, "Scope"));
-      const contact = getBlockContent(findByTitle(contents, "Contact"));
-      const collaborators = getBlockContent(findByTitle(contents, "Collaborators"));
-      const donations = getBlockContent(findByTitle(contents, "Donations"));
-      const notesLegalBlock = findFirstByTitles(contents, [
-        "Notes and Legal",
-        "Notes & Legal",
-        "Notes + Legal",
-        "Notes and legal",
-        "Legal notes",
-      ]);
-      let notesLegal = getBlockContent(notesLegalBlock);
-      notesLegal = {
-        ...notesLegal,
-        html: normalizeLegalHtmlNewlines(notesLegal.html),
-      };
-
-      const picture = getPicture(imageBlock);
-      const bgImageUrl = getLargeUrl(bgImageBlock);
-      const imageAspect = imageBlock?.image
-        ? imageBlock.image.width / imageBlock.image.height
-        : null;
-
-      if (!cancelled) {
-        setData({
-          lead,
-          body,
-          picture,
-          bgImageUrl,
-          imageAspect,
-          scope,
-          contact,
-          collaborators,
-          donations,
-          notesLegal,
-        });
-      }
-    }
-
-    load().catch((err) => console.error("OurPractice: fetch failed", err));
-    return () => { cancelled = true; };
-  }, [refreshKey]);
+  const data = useMemo(() => page && readPage(page), [page]);
 
   // Word-by-word text entrance for Lead + Body; hero image fades in shortly after
   useEffect(() => {
@@ -1007,7 +987,8 @@ function OurPractice() {
 
   return (
     <>
-    <LoadingOverlay isLoaded={!!data} onReveal={() => setIsRevealed(true)} />
+    <LoadingOverlay isLoaded={!!data || failed} onReveal={() => setIsRevealed(true)} />
+    {failed && <LoadError onRetry={retry} />}
     {data && <Page>
       <Grid as="div">
         {/* Lead */}

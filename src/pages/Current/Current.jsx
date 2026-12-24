@@ -1,11 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import styled from "styled-components";
 import gsap from "gsap";
-import {
-  getChannelContentsByTitle,
-  fetchAllChannelContents,
-  useArenaRefresh,
-} from "../../arena";
+import { usePage } from "../../arena";
+import LoadError from "../../components/LoadError";
 import { Grid, GridCell, GRID } from "../../grid";
 import ThumbnailItem from "../../components/ThumbnailItem";
 import LoadingOverlay from "../../components/LoadingOverlay";
@@ -218,107 +215,75 @@ function wrapWords(el) {
   return spans;
 }
 
+/** Sorts the page channel's items into what the page shows. */
+function readPage({ contents, entries }) {
+  const dateBlock = findByTitle(contents, "Date");
+  const introBlock = findByTitle(contents, "Intro");
+
+  // Layout patterns (editable via CMS)
+  const layoutConfigBlock = findByTitle(contents, "Current Grid Layout");
+  const rowPatternBlock = findByTitle(contents, "Row Pattern");
+  const shiftPatternBlock = findByTitle(contents, "Shift Pattern");
+  const getBlockText = (b) =>
+    (b?.content?.plain ?? b?.content ?? "").toString().trim();
+
+  let layoutRows = null;
+  if (layoutConfigBlock) {
+    const config = parseLayoutConfig(getBlockText(layoutConfigBlock));
+    if (config) layoutRows = config.rows;
+  }
+
+  const rowPattern = rowPatternBlock
+    ? parsePattern(getBlockText(rowPatternBlock)) ?? DEFAULT_ROW_PATTERN
+    : DEFAULT_ROW_PATTERN;
+  const shiftPattern = shiftPatternBlock
+    ? parsePattern(getBlockText(shiftPatternBlock)) ?? DEFAULT_SHIFT_PATTERN
+    : DEFAULT_SHIFT_PATTERN;
+
+  // `Page / Current` is the source of truth. Disconnecting a `//` channel in the CMS
+  // removes it here; the Are.na group isn't used as a fallback since group membership
+  // persists after disconnection and would resurrect removed items.
+  const slashChannels = contents.filter(
+    (item) =>
+      item.type === "Channel" &&
+      typeof item.title === "string" &&
+      item.title.startsWith("//")
+  );
+
+  const thumbnails = slashChannels
+    // Skip entries the server couldn't read this time.
+    .filter(({ id }) => entries[id])
+    .map((channel) => {
+      const blocks = entries[channel.id];
+      const thumbnail = findByTitle(blocks, "Thumbnail");
+      const subtitle = findByTitle(blocks, "Subtitle");
+      // Thumbnail first, then any other pictures
+      const others = blocks.filter((block) => block !== thumbnail && block.image);
+      const images = [thumbnail, ...others].map(getPicture).filter(Boolean);
+      return { channel, thumbnail, subtitle, images };
+    });
+
+  const excludeIds = new Set(
+    [dateBlock?.id, introBlock?.id, layoutConfigBlock?.id, rowPatternBlock?.id, shiftPatternBlock?.id].filter(Boolean)
+  );
+  const restTextBlocks = contents.filter(
+    (item) =>
+      item.type === "Text" &&
+      !excludeIds.has(item.id)
+  );
+
+  return { dateBlock, introBlock, restTextBlocks, thumbnails, rowPattern, shiftPattern, layoutRows };
+}
+
 function Current() {
-  const [data, setData] = useState(null);
+  const { page, failed, retry } = usePage("current");
   const [isRevealed, setIsRevealed] = useState(false);
   const mainRef = useRef(null);
   const textRefs = useRef([]);
   const thumbCellRefs = useRef([]);
   const hasAnimated = useRef(false);
   const revealedCells = useRef(new WeakSet());
-  const refreshKey = useArenaRefresh();
-
-  useEffect(() => {
-    let cancelled = false;
-    const skipCache = refreshKey > 0;
-
-    async function load() {
-      const contents = await getChannelContentsByTitle("Page / Current", undefined, { skipCache });
-
-      const dateBlock = findByTitle(contents, "Date");
-      const introBlock = findByTitle(contents, "Intro");
-
-      // Layout patterns (editable via CMS)
-      const layoutConfigBlock = findByTitle(contents, "Current Grid Layout");
-      const rowPatternBlock = findByTitle(contents, "Row Pattern");
-      const shiftPatternBlock = findByTitle(contents, "Shift Pattern");
-      const getBlockText = (b) =>
-        (b?.content?.plain ?? b?.content ?? "").toString().trim();
-
-      let layoutRows = null;
-      if (layoutConfigBlock) {
-        const config = parseLayoutConfig(getBlockText(layoutConfigBlock));
-        if (config) layoutRows = config.rows;
-      }
-
-      const rowPattern = rowPatternBlock
-        ? parsePattern(getBlockText(rowPatternBlock)) ?? DEFAULT_ROW_PATTERN
-        : DEFAULT_ROW_PATTERN;
-      const shiftPattern = shiftPatternBlock
-        ? parsePattern(getBlockText(shiftPatternBlock)) ?? DEFAULT_SHIFT_PATTERN
-        : DEFAULT_SHIFT_PATTERN;
-
-      // `Page / Current` is the source of truth. Disconnecting a `//` channel in the CMS
-      // removes it here; the Are.na group isn't used as a fallback since group membership
-      // persists after disconnection and would resurrect removed items.
-      const slashChannels = contents.filter(
-        (item) =>
-          item.type === "Channel" &&
-          typeof item.title === "string" &&
-          item.title.startsWith("//")
-      );
-
-      // Fetch each // channel's contents in parallel (single request per channel)
-      const thumbnails = await Promise.all(
-        slashChannels.map(async (channel) => {
-          const slug = channel.slug ?? String(channel.id);
-          const channelContents = await fetchAllChannelContents(slug, { skipCache });
-          const thumbnail = findByTitle(channelContents, "Thumbnail");
-          const subtitle = findByTitle(channelContents, "Subtitle");
-
-          // Thumbnail first, then any other pictures
-          const others = channelContents
-            .filter(
-              (block) =>
-                block !== thumbnail &&
-                block.type !== "Channel" &&
-                block.title?.toLowerCase() !== "subtitle" &&
-                block.image
-            );
-          const images = [thumbnail, ...others].map(getPicture).filter(Boolean);
-
-          if (import.meta.env.DEV) {
-            console.log("[Current] //channel:", channel.title, {
-              slug,
-              totalBlocks: channelContents.length,
-              thumbnail: thumbnail
-                ? { type: thumbnail.type, hasImage: !!thumbnail.image, keys: Object.keys(thumbnail) }
-                : null,
-              totalImages: images.length,
-            });
-          }
-
-          return { channel, thumbnail, subtitle, images };
-        })
-      );
-
-      const excludeIds = new Set(
-        [dateBlock?.id, introBlock?.id, layoutConfigBlock?.id, rowPatternBlock?.id, shiftPatternBlock?.id].filter(Boolean)
-      );
-      const restTextBlocks = contents.filter(
-        (item) =>
-          item.type === "Text" &&
-          !excludeIds.has(item.id)
-      );
-
-      if (!cancelled) {
-        setData({ dateBlock, introBlock, restTextBlocks, thumbnails, rowPattern, shiftPattern, layoutRows });
-      }
-    }
-
-    load().catch((err) => console.error("Current: fetch failed", err));
-    return () => { cancelled = true; };
-  }, [refreshKey]);
+  const data = useMemo(() => page && readPage(page), [page]);
 
   useEffect(() => {
     if (!data || !isRevealed || hasAnimated.current) return;
@@ -502,7 +467,8 @@ function Current() {
 
   return (
     <>
-      <LoadingOverlay isLoaded={!!data} onReveal={() => setIsRevealed(true)} />
+      <LoadingOverlay isLoaded={!!data || failed} onReveal={() => setIsRevealed(true)} />
+      {failed && <LoadError onRetry={retry} />}
       {data && (
         <Main ref={mainRef}>
           <CurrentGrid as="div">

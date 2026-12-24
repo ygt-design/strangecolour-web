@@ -1,94 +1,47 @@
-// Are.na is read through our own proxy (api/arena.js), which holds the token.
+// Content comes through our own server function (api/arena.js), which holds the
+// Are.na token and returns everything a page needs in one response.
 // Same origin on Vercel and in dev; the IONOS build sets the full URL.
 const PROXY_URL = import.meta.env.VITE_ARENA_PROXY_URL || "/api/arena";
-const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
-const CACHE_PREFIX = "arena:";
+const TIMEOUT_MS = 20_000;
+const RETRY_DELAY_MS = 1000;
+/** Moving between pages reuses what was loaded this recently. */
+const FRESH_MS = 5 * 60 * 1000;
 
-// ─── In-flight dedup + sessionStorage cache ──────────────
-// Clear stale arena entries on every full page load so a refresh
-// always fetches fresh data. The cache still works within a session
-// (SPA navigations) since modules only re-execute on hard reloads.
-try {
-  const toRemove = [];
-  for (let i = 0; i < sessionStorage.length; i++) {
-    const key = sessionStorage.key(i);
-    if (key?.startsWith(CACHE_PREFIX)) toRemove.push(key);
-  }
-  toRemove.forEach((key) => sessionStorage.removeItem(key));
-} catch {
-  /* private browsing or storage unavailable */
+const PAGE_NAMES = ["current", "past", "project-list", "our-practice"];
+
+/** name → { promise, at } */
+const pages = new Map();
+
+async function requestPage(name) {
+  const res = await fetch(`${PROXY_URL}?page=${name}`, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`Content for "${name}" failed: ${res.status}`);
+  return res.json();
 }
 
-const inflight = new Map();
+/**
+ * { contents, entries }: the page channel's items, and the items inside each
+ * channel listed there by channel id (null if one couldn't be read).
+ */
+export function fetchPage(name, { skipCache = false } = {}) {
+  const known = pages.get(name);
+  if (known && !skipCache && Date.now() - known.at < FRESH_MS) return known.promise;
 
-function cacheGet(key) {
-  try {
-    const raw = sessionStorage.getItem(CACHE_PREFIX + key);
-    if (!raw) return undefined;
-    const { data, ts } = JSON.parse(raw);
-    if (Date.now() - ts > CACHE_TTL) {
-      sessionStorage.removeItem(CACHE_PREFIX + key);
-      return undefined;
-    }
-    return data;
-  } catch {
-    return undefined;
-  }
-}
-
-function cacheSet(key, data) {
-  try {
-    sessionStorage.setItem(
-      CACHE_PREFIX + key,
-      JSON.stringify({ data, ts: Date.now() }),
-    );
-  } catch {
-    /* quota exceeded — silently skip */
-  }
-}
-
-function getGroupSlug() {
-  const slug = import.meta.env.VITE_GROUP_SLUG;
-  if (!slug) throw new Error("VITE_GROUP_SLUG is not set");
-  return slug;
-}
-
-async function fetchArena(path, { page = 1, skipCache = false } = {}) {
-  const url = new URL(PROXY_URL, window.location.origin);
-  url.searchParams.set("path", path);
-  url.searchParams.set("page", page);
-
-  const cacheKey = url.toString();
-
-  if (!skipCache) {
-    const cached = cacheGet(cacheKey);
-    if (cached !== undefined) return cached;
-  }
-
-  // Deduplicate identical in-flight requests
-  if (inflight.has(cacheKey)) return inflight.get(cacheKey);
-
-  const promise = (async () => {
-    const res = await fetch(cacheKey);
-
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      const msg = body?.details?.message || body?.error || res.statusText;
-      const err = new Error(`Arena API ${res.status}: ${msg}`);
-      err.status = res.status;
-      err.body = body;
-      throw err;
-    }
-
-    const data = await res.json();
-    cacheSet(cacheKey, data);
-    return data;
-  })();
-
-  inflight.set(cacheKey, promise);
-  promise.finally(() => inflight.delete(cacheKey));
-
+  const promise = requestPage(name).catch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    return requestPage(name);
+  });
+  const entry = { promise, at: Date.now() };
+  pages.set(name, entry);
+  // Don't hold on to a failure; the next call tries again.
+  promise.catch(() => {
+    if (pages.get(name) === entry) pages.delete(name);
+  });
   return promise;
 }
 
-export { getGroupSlug, fetchArena };
+/** Load the other pages in the background, so moving to them is instant. */
+export function prefetchPages() {
+  PAGE_NAMES.forEach((name) => fetchPage(name).catch(() => {}));
+}

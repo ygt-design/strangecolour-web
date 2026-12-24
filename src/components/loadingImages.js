@@ -1,7 +1,5 @@
-import { getChannelContentsByTitle } from "../arena";
+import { fetchPage } from "../arena";
 
-/** Are.na channel holding the loading pictures (managed in the CMS). */
-const LOADING_CHANNEL = "Page / Loading";
 const MAX_IMAGES = 8;
 
 function shuffle(list) {
@@ -15,7 +13,8 @@ function shuffle(list) {
 
 async function loadImageUrls() {
   try {
-    const contents = await getChannelContentsByTitle(LOADING_CHANNEL);
+    // The Page / Loading channel, managed in the CMS.
+    const { contents } = await fetchPage("loading");
     // Resized versions only: originals run to several MB each.
     const urls = contents
       .map((block) => block.image?.small?.src_2x ?? block.image?.small?.src)
