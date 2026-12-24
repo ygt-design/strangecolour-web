@@ -7,7 +7,7 @@ import { typeBody, typeSmallMixed } from "../../styles";
 import LoadingOverlay from "../../components/LoadingOverlay";
 import { getPicture } from "../../pictures";
 import { ORDER_BLOCK_TITLE, orderProjects, parseOrder } from "./projectOrder";
-import scarrowUrl from "../../assets/SCARROW.svg";
+import CursorArrow from "../../components/CursorArrow";
 
 // ─── Helpers ─────────────────────────────────────────────
 
@@ -203,30 +203,6 @@ const NextButton = styled(NavButton)`
   }
 `;
 
-const CustomCursor = styled.div`
-  position: fixed;
-  top: 0;
-  left: 0;
-  pointer-events: none;
-  z-index: 3;
-  user-select: none;
-  visibility: ${(p) => (p.$direction ? "visible" : "hidden")};
-  /* Dark on the page, light over dark pictures — as on Current. */
-  mix-blend-mode: difference;
-
-  img {
-    display: block;
-    height: clamp(1.5rem, 7vw, 4rem);
-    width: auto;
-    filter: invert(1);
-    transform: translate(-50%, -50%) ${(p) => (p.$direction === "prev" ? "scaleX(-1)" : "")};
-  }
-
-  @media (hover: none) {
-    display: none;
-  }
-`;
-
 // ─── Component ───────────────────────────────────────────
 
 const captionOf = ({ name, client }) => [name, client].filter(Boolean).join(", ");
@@ -335,19 +311,17 @@ function Past() {
             type="button"
             aria-label="Previous picture"
             onClick={() => step(-1)}
-            onMouseMove={moveCursor("prev")}
+            onMouseMove={moveCursor("left")}
             onMouseLeave={hideCursor}
           />
           <NextButton
             type="button"
             aria-label="Next picture"
             onClick={() => step(1)}
-            onMouseMove={moveCursor("next")}
+            onMouseMove={moveCursor("right")}
             onMouseLeave={hideCursor}
           />
-          <CustomCursor ref={cursorRef} $direction={cursorDirection} aria-hidden>
-            <img src={scarrowUrl} alt="" />
-          </CustomCursor>
+          <CursorArrow ref={cursorRef} direction={cursorDirection} />
         </>
       )}
 

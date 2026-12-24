@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { createPortal } from "react-dom";
-import styled, { css } from "styled-components";
+import styled from "styled-components";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { usePage } from "../../arena";
@@ -15,7 +14,7 @@ import {
 } from "../../styles";
 import LoadingOverlay from "../../components/LoadingOverlay";
 import { getLargeUrl, getPicture, gridSizes } from "../../pictures";
-import scarrowUrl from "../../assets/SCARROW.svg";
+import LegalModal from "./LegalModal";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -33,13 +32,6 @@ const DEFAULT_DONATIONS_ORGS = [
   "NWAC",
   "Options Mississauga",
   "Red Cross Canada",
-];
-
-const LEGAL_PHOTO_CREDITS = [
-  "Tom Arban — Limberlost Place, The Interchange, 90 Queen West",
-  "Name — Project, Project, Project",
-  "Name — Project, Project, Project",
-  "Name — Project, Project, Project",
 ];
 
 function wrapWords(el) {
@@ -619,180 +611,6 @@ const LegalFooterTrigger = styled.button`
   }
 `;
 
-/** Full viewport layer; scrollable content lives inside. */
-const LegalModalRoot = styled.div`
-  position: fixed;
-  inset: 0;
-  z-index: 10050;
-  min-height: 100vh;
-  min-height: 100dvh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  background: #fff;
-  outline: none;
-
-  &:focus-visible {
-    outline: 2px solid rgb(0 0 0 / 0.2);
-    outline-offset: -2px;
-  }
-`;
-
-/** Full-height shell; horizontal padding comes from inner <Grid> (same as the rest of the page). */
-const LegalModalShell = styled.div`
-  box-sizing: border-box;
-  min-height: 100%;
-  padding-top: calc(3.75rem + 2rem);
-  padding-bottom: 4rem;
-`;
-
-const LegalModalBackButton = styled.button`
-  position: fixed;
-  left: ${GRID.PADDING}px;
-  bottom: 2.5rem;
-  z-index: 10060;
-  width: clamp(1.5rem, 4.5vw, 2.4rem);
-  height: clamp(1.5rem, 4.5vw, 2.4rem);
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: rgb(0, 0, 0);
-
-  &:hover,
-  &:focus-visible {
-    color: var(--color-accent-green);
-  }
-
-  &:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: 2px;
-  }
-
-  @media ${GRID.MEDIA_TABLET} {
-    left: ${GRID.PADDING_TABLET}px;
-  }
-
-  @media ${GRID.MEDIA_MOBILE} {
-    left: ${GRID.PADDING_MOBILE}px;
-  }
-`;
-
-const LegalModalBackArrow = styled.img`
-  display: block;
-  width: 100%;
-  height: auto;
-  object-fit: contain;
-  transform: rotate(180deg);
-  filter: brightness(0);
-
-  ${LegalModalBackButton}:hover &,
-  ${LegalModalBackButton}:focus-visible & {
-    filter: none;
-  }
-`;
-
-/**
- * Notes & Legal sheet — quiet reference layout: sentence case, black on white,
- * comfortable line length feel (~1.5 leading), clear space between blocks.
- */
-const LEGAL_MODAL_BLOCK_GAP = "1.1em";
-const LEGAL_MODAL_LIST_GAP = "0.35em";
-
-const legalModalCopy = css`
-  font-family: inherit;
-  font-weight: 400;
-  font-size: clamp(1.05rem, 2.15vw, 1.35rem);
-  line-height: 1.5;
-  color: #000;
-  text-align: left;
-  text-transform: none;
-  white-space: normal;
-
-  strong,
-  b {
-    font-weight: 500;
-  }
-`;
-
-const LegalModalBody = styled.div`
-  ${legalModalCopy}
-  display: flex;
-  flex-direction: column;
-  gap: ${LEGAL_MODAL_BLOCK_GAP};
-  align-items: stretch;
-
-  p {
-    margin: 0;
-  }
-`;
-
-const LegalModalPhotoLabel = styled.p`
-  ${legalModalCopy}
-  margin: ${LEGAL_MODAL_BLOCK_GAP} 0 ${LEGAL_MODAL_LIST_GAP} 0;
-`;
-
-const LegalModalPhotoList = styled.ul`
-  ${legalModalCopy}
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: ${LEGAL_MODAL_LIST_GAP};
-`;
-
-const LegalModalPhotoItem = styled.li`
-  margin: 0;
-`;
-
-/** CMS HTML — same typographic treatment; flex gap registers space between block items. */
-const LegalModalRichBody = styled.div`
-  ${legalModalCopy}
-  display: flex;
-  flex-direction: column;
-  gap: ${LEGAL_MODAL_BLOCK_GAP};
-  align-items: stretch;
-
-  * {
-    color: inherit !important;
-    font-family: inherit !important;
-    font-size: inherit !important;
-    line-height: inherit !important;
-  }
-
-  p {
-    margin: 0;
-  }
-
-  ul,
-  ol {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: ${LEGAL_MODAL_LIST_GAP};
-  }
-
-  ul li,
-  ol li {
-    margin: 0;
-    padding: 0;
-    text-transform: none;
-  }
-
-  a {
-    text-decoration: underline;
-    text-underline-offset: 0.15em;
-
-    &:hover,
-    &:focus-visible {
-      color: var(--color-accent-green) !important;
-      text-decoration-color: var(--color-accent-green);
-    }
-  }
-`;
-
 // ─── Component ───────────────────────────────────────────
 
 /** Sorts the page channel's blocks into what the page shows. */
@@ -841,12 +659,13 @@ function readPage({ contents }) {
 function OurPractice() {
   const { page, failed, retry } = usePage("our-practice");
   const [isRevealed, setIsRevealed] = useState(false);
-  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  /** While Notes and Legal is open: { pointer }, where the mouse opened it. */
+  const [legalOpen, setLegalOpen] = useState(null);
   const legalTriggerRef = useRef(null);
-  const legalModalRef = useRef(null);
 
-  const closeLegalModal = useCallback(() => {
-    setLegalModalOpen(false);
+  const closeLegal = useCallback(() => {
+    setLegalOpen(null);
+    legalTriggerRef.current?.focus();
   }, []);
 
   const textRefs = useRef([]);
@@ -931,29 +750,6 @@ function OurPractice() {
 
     return () => triggers.forEach((t) => t.kill());
   }, [data, isRevealed]);
-
-  useEffect(() => {
-    if (!legalModalOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const triggerEl = legalTriggerRef.current;
-
-    const focusId = window.setTimeout(() => {
-      legalModalRef.current?.focus();
-    }, 0);
-
-    function onKeyDown(e) {
-      if (e.key === "Escape") closeLegalModal();
-    }
-    window.addEventListener("keydown", onKeyDown);
-
-    return () => {
-      window.clearTimeout(focusId);
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-      triggerEl?.focus();
-    };
-  }, [legalModalOpen, closeLegalModal]);
 
   // Parse contact text to linkify email and phone
   function renderContact(text) {
@@ -1197,7 +993,11 @@ function OurPractice() {
           <LegalFooterTrigger
             ref={legalTriggerRef}
             type="button"
-            onClick={() => setLegalModalOpen(true)}
+            onClick={(e) => {
+              // A keyboard press reports no position.
+              const pointer = e.detail > 0 ? { x: e.clientX, y: e.clientY } : null;
+              setLegalOpen({ pointer });
+            }}
           >
             Notes and Legal
           </LegalFooterTrigger>
@@ -1205,69 +1005,9 @@ function OurPractice() {
       </Grid>
     </Page>}
 
-    {legalModalOpen
-      && typeof document !== "undefined"
-      && createPortal(
-        <LegalModalRoot
-          ref={legalModalRef}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Notes and Legal"
-        >
-          <LegalModalBackButton
-            type="button"
-            onClick={closeLegalModal}
-            aria-label="Back"
-          >
-            <LegalModalBackArrow src={scarrowUrl} alt="" aria-hidden />
-          </LegalModalBackButton>
-          <LegalModalShell>
-            <Grid as="div">
-              <GridCell
-                $start={1}
-                $span={6}
-                $startTablet={1}
-                $spanTablet={4}
-                $startMobile={1}
-                $spanMobile={4}
-                $alignSelf="start"
-              >
-                {stripHtml(data?.notesLegal?.html ?? "").length > 0 ? (
-                  <LegalModalRichBody dangerouslySetInnerHTML={{ __html: data.notesLegal.html }} />
-                ) : (
-                  <>
-                    <LegalModalBody>
-                      <p>This website is built with Vite and React.</p>
-                      <p>The typeface used is Citerne by FEED Type, Montreal.</p>
-                      <p>
-                        Unless otherwise credited or noted, all content is © 2018–2026 Strange
-                        Colour Inc.
-                        <br />
-                        All rights reserved.
-                      </p>
-                      <p>
-                        Every reasonable attempt has been made to identify authors and owners of
-                        copyrights.
-                        <br />
-                        Please be in touch if you believe there is an error or omission, or for
-                        image usage.
-                      </p>
-                    </LegalModalBody>
-                    <LegalModalPhotoLabel>Additional select photography provided by:</LegalModalPhotoLabel>
-                    <LegalModalPhotoList>
-                      {LEGAL_PHOTO_CREDITS.map((line) => (
-                        <LegalModalPhotoItem key={line}>{line}</LegalModalPhotoItem>
-                      ))}
-                    </LegalModalPhotoList>
-                  </>
-                )}
-              </GridCell>
-            </Grid>
-          </LegalModalShell>
-        </LegalModalRoot>,
-        document.body,
-      )}
+    {legalOpen && (
+      <LegalModal html={data?.notesLegal?.html} pointer={legalOpen.pointer} onClose={closeLegal} />
+    )}
     </>
   );
 }

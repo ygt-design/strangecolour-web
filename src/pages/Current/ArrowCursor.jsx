@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import styled from "styled-components";
-import scarrowUrl from "../../assets/SCARROW.svg";
+import CursorArrow from "../../components/CursorArrow";
 
 /** At the end of the page, once there is enough page to be worth going back up. */
 const BOTTOM_THRESHOLD_PX = 8;
@@ -9,26 +8,6 @@ const MIN_SCROLL_Y_FOR_UP = 160;
 
 /** Things that keep their own cursor and click on the landing screen. */
 const OWN_CLICK = "a, button, article";
-
-const Cursor = styled.div`
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 20;
-  pointer-events: none;
-  user-select: none;
-  visibility: ${(p) => (p.$direction ? "visible" : "hidden")};
-  /* Dark on the page, light over dark text and pictures. */
-  mix-blend-mode: difference;
-
-  img {
-    display: block;
-    filter: invert(1);
-    height: clamp(1.5rem, 6vw, 3.5rem);
-    width: auto;
-    transform: translate(-50%, -50%) rotate(${(p) => (p.$direction === "up" ? -90 : 90)}deg);
-  }
-`;
 
 function isAtBottom() {
   const { scrollHeight } = document.documentElement;
@@ -115,11 +94,7 @@ function ArrowCursor({ areaRef, getTarget }) {
     };
   }, [areaRef]);
 
-  return (
-    <Cursor ref={cursorRef} $direction={direction} aria-hidden>
-      <img src={scarrowUrl} alt="" />
-    </Cursor>
-  );
+  return <CursorArrow ref={cursorRef} direction={direction} />;
 }
 
 export default ArrowCursor;
